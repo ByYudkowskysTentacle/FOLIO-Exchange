@@ -151,7 +151,8 @@ class Pacer:
 
 
 def audit(site: Site, action: str, detail: dict) -> None:
-    site_audit(site.history_path, action, detail)
+    """An audit line naming the account that writes (the feeds' account when there's none of its own)."""
+    site_audit(site.history_path, action, {**detail, "account": account.account(site)})
 
 
 def prepare(site: Site, job_name: str, *, now: datetime | None = None) -> tuple[Job, Path, dict, int, list[dict]]:

@@ -249,6 +249,8 @@ def test_the_feeds_account_writes_and_says_so_each_time(pilot, folio, typed, cap
     assert out[i + 1].startswith("This changes 3 items in FOLIO") and "as fx_reader@diku" in out[i + 1]
     assert {w["user"] for w in puts(folio)} == {"fx_reader"}
     assert last_run(pilot)["write_account"] == "fx_reader@diku"
+    with History(load_site(pilot).history_path) as h:
+        assert {a["detail"]["account"] for a in h.audit_log(3)} == {"fx_reader@diku"}
     assert write(pilot, "undo", "2") == 0
     out = capsys.readouterr().out.splitlines()
     i = next(i for i, line in enumerate(out) if line.startswith(notice))
@@ -349,6 +351,7 @@ def test_previews_and_applies_go_in_the_sites_audit_log(pilot, typed):
     names = [a for a, _ in actions]
     assert names[-3:] == ["write preview", "write apply started", "write apply"]
     assert actions[-1][1]["counts"]["applied"] == 2 and actions[-1][1]["left"] == 1
+    assert {d["account"] for _a, d in actions[-3:]} == {"fx-writer@diku"}          # the account that wrote
 
 
 def test_the_log_keeps_touched_fields_only_and_no_secret(pilot, typed):

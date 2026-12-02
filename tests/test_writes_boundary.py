@@ -282,6 +282,24 @@ def test_the_feeds_account_writes_when_there_is_no_account_of_its_own(wsite, mon
     assert "No password found for the feeds' account fx_reader@diku" in account.problems(load_site(wsite))[0]
 
 
+def test_a_shared_account_never_reads_the_folio_write_secret(wsite, monkeypatch):
+    from folio_exchange import credentials
+
+    asked = []
+    real = credentials.resolve
+
+    def spy(ref, service, acct, **kw):
+        asked.append(service)
+        return real(ref, service, acct, **kw)
+
+    monkeypatch.setattr(credentials, "resolve", spy)
+    monkeypatch.setenv("FOLIO_WRITE_PASSWORD", "not-this-one")
+    turn_on(wsite, username=None)
+    c = account.client_for(load_site(wsite))
+    assert c._password != "not-this-one" and credentials.FOLIO_WRITE_SERVICE not in asked
+    assert credentials.FOLIO_SERVICE in asked
+
+
 def test_the_feeds_client_still_refuses_writes_with_the_same_account(wsite):
     turn_on(wsite, username=None)
     s = load_site(wsite)

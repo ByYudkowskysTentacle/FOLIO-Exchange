@@ -212,7 +212,7 @@ def run_preview(site: Site, job: Job, client, *, now: datetime | None = None) ->
     pv.plan["run"] = pv.run = run
     write_files(pv)
     site_audit(site.history_path, "write preview", {"job": job.name, "run": run, "folder": folder.name,
-                                                    "counts": counts})
+                                                    "counts": counts, "account": account.account(site)})
     return pv
 
 
