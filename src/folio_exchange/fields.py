@@ -63,12 +63,13 @@ FIELDS: dict[str, FieldDef] = {f.name: f for f in (
     _f("institution_code", "Institution code"),
     _f("institution_name", "Institution name"),
     _f("permanent_location_code", "Permanent (home) location code"),
-    _f("call_number", "Effective call number with prefix and suffix"),
+    _f("call_number", "Effective call number with prefix and suffix, on one line; a suffix the call number "
+                      "already ends with is left out"),
     _f("call_number_bare", "Effective call number without prefix/suffix"),
     _f("item_level_call_number", "Call number entered on the item record only (blank if it comes from holdings)"),
     _f("call_number_full", "Call number plus volume, enumeration, chronology and copy"),
     _f("call_number_prefix", "Call number prefix"),
-    _f("call_number_suffix", "Call number suffix"),
+    _f("call_number_suffix", "Call number suffix (blank when the call number already ends with it)"),
     _f("call_number_type", "Call number type (e.g. Library of Congress classification)"),
     _f("volume", "Volume"),
     _f("enumeration", "Enumeration"),
@@ -121,6 +122,19 @@ def _name(table: dict, id_: str | None, attr: str = "name") -> str:
 
 def _join(*parts: Any) -> str:
     return " ".join(str(p).strip() for p in parts if p and str(p).strip())
+
+
+def _one_line(value: Any) -> str:
+    """A call number part on one line: line breaks typed as on a spine label, and runs of spaces, become
+    single spaces, so no row of a delimited file is split."""
+    return " ".join(str(value).split()) if value else ""
+
+
+def _own_suffix(number: str, suffix: str) -> str:
+    """The suffix, unless the call number already ends with it. FOLIO fills each part an item lacks from its
+    holdings, so an item holding the whole call number ("HD6960 .C355 2007") under holdings that split it
+    (call number "HD6960", suffix ".C355 2007") would otherwise get the cutter and year twice."""
+    return "" if suffix and (number == suffix or number.endswith(" " + suffix)) else suffix
 
 
 def _note(item: dict, type_id: str | None) -> str | None:
@@ -190,7 +204,9 @@ class RowBuilder:
         last_circ = latest(last_checkout, last_checkin, loans.get("last_return")) if self.any_activity else last_checkout
         folio_loans = int(loans.get("total") or 0)
 
-        call_number = _join(cn.get("prefix"), cn.get("callNumber"), cn.get("suffix"))
+        prefix, number = _one_line(cn.get("prefix")), _one_line(cn.get("callNumber"))
+        suffix = _own_suffix(number, _one_line(cn.get("suffix")))
+        call_number = _join(prefix, number, suffix)
         location_name = loc.get("discoveryDisplayName") or loc.get("name", "")
         copy = item.get("copyNumber")
         return {
@@ -230,8 +246,8 @@ class RowBuilder:
                 ref.locations, item.get("permanentLocationId") or holdings.get("permanentLocationId"), "code"
             ),
             "call_number": call_number,
-            "call_number_bare": cn.get("callNumber", "") or "",
-            "item_level_call_number": item.get("itemLevelCallNumber") or "",
+            "call_number_bare": number,
+            "item_level_call_number": _one_line(item.get("itemLevelCallNumber")),
             "call_number_full": _join(
                 call_number,
                 item.get("volume"),
@@ -239,8 +255,8 @@ class RowBuilder:
                 item.get("chronology"),
                 f"c.{copy}" if copy else None,
             ),
-            "call_number_prefix": cn.get("prefix", "") or "",
-            "call_number_suffix": cn.get("suffix", "") or "",
+            "call_number_prefix": prefix,
+            "call_number_suffix": suffix,
             "call_number_type": _name(ref.call_number_types, cn.get("typeId")),
             "volume": item.get("volume") or "",
             "enumeration": item.get("enumeration") or "",
