@@ -4,7 +4,7 @@ A dry run builds real collectionHQ files from your library's own FOLIO data and 
 
 Prefer not to use the command line? The [installer](../installer/README.md) sets FOLIO-Exchange up and opens a page where you connect to FOLIO and add the collectionHQ feed; a feed added there starts as a dry run, and the page's Preview and Run do what sections 3 and 4 below do. This guide takes the same route at the command line.
 
-You run every step yourself, on a PC that can reach your FOLIO API. FOLIO-Exchange only reads from FOLIO, never reads user or patron records, and in a dry run uploads nothing. The whole route to a live collectionHQ feed, from this dry run to the first delivery and the schedule, is the [setup guide](https://github.com/ByYudkowskysTentacle/cHQ-FOLIO-Exchange-Recipe/blob/main/docs/setup.md) in cHQ FOLIO Exchange Recipe, the repository that holds the collectionHQ recipe and its documentation.
+You run every step yourself, on a PC that can reach your FOLIO API. A feed only reads from FOLIO, never reads user or patron records, and in a dry run uploads nothing. The whole route to a live collectionHQ feed, from this dry run to the first delivery and the schedule, is the [setup guide](https://github.com/ByYudkowskysTentacle/cHQ-FOLIO-Exchange-Recipe/blob/main/docs/setup.md) in cHQ FOLIO Exchange Recipe, the repository that holds the collectionHQ recipe and its documentation.
 
 ## Before you start
 
