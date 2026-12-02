@@ -34,6 +34,7 @@ OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     "remove_note": ({"type"}, {"from", "value"}),
     "set_field": ({"field"}, {"from", "value"}),
     "add_statistical_code": (set(), {"from", "value"}),
+    "marc_field": ({"tag", "action"}, {"from", "value", "indicators", "subfield"}),
 }
 NEEDS_TEXT = {"add_note", "replace_note", "set_field", "add_statistical_code"}
 CHECKS = {"date"}
@@ -114,7 +115,7 @@ class Job:
         return kinds
 
     def uses_marc(self) -> bool:
-        return False
+        return any(op.kind == "marc_field" for op in self.operations)
 
 
 def _refdata_kind(t: registry.RecordType, op: Operation) -> str | None:
@@ -229,6 +230,10 @@ def validate(data: dict, name: str | None = None) -> list[str]:
         return out
     for i, op in enumerate(ops, start=1):
         out += _check_op(op, i, t)
+    kinds = {next(iter(o)) for o in ops if isinstance(o, dict) and len(o) == 1}
+    if "marc_field" in kinds and len(kinds) > 1:
+        out.append("operations: a job with marc_field changes MARC fields only (through quickMARC); put the other "
+                   "operations in a job of their own")
     return out
 
 
@@ -285,4 +290,8 @@ def _check_op(op: Any, i: int, t: registry.RecordType | None) -> list[str]:
                        f"({', '.join(t.settable)})")
         elif t.settable[f].kind == "bool" and has_value and not isinstance(s["value"], bool):
             out.append(f"{where}.value: {f} takes true or false")
+    if kind == "marc_field":
+        from . import marc
+
+        out += marc.check_settings(s, where, t)
     return out

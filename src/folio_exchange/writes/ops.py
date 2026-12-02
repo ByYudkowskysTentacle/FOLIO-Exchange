@@ -52,13 +52,24 @@ def touched_fields(job: Job) -> list[str]:
     for op in job.operations:
         f = {"add_note": "notes", "replace_note": "notes", "remove_note": "notes",
              "add_statistical_code": "statisticalCodeIds"}.get(op.kind) or str(op.settings.get("field"))
+        if op.kind == "marc_field":
+            from .marc import tag_of
+
+            f = f"marc:{tag_of(op.settings['tag'])}"
         if f not in out:
             out.append(f)
     return out
 
 
 def touched(record: dict, fields: list[str]) -> dict:
-    return {f: copy.deepcopy(record.get(f)) for f in fields}
+    """The touched fields' values; ``marc:590`` is the MARC record's 590 fields, in order."""
+    out = {}
+    for f in fields:
+        if f.startswith("marc:"):
+            out[f] = [copy.deepcopy(x) for x in record.get("fields") or [] if x.get("tag") == f[5:]]
+        else:
+            out[f] = copy.deepcopy(record.get(f))
+    return out
 
 
 def digest(values: dict) -> str:
@@ -80,7 +91,7 @@ def plan_record(job: Job, record: dict, cells: dict[str, str], refs: Refs) -> Re
     fields = touched_fields(job)
     rec = copy.deepcopy(record)
     before = touched(record, fields)
-    marc = is_marc(job, record, refs)
+    marc = record["_marc"] if "_marc" in record else is_marc(job, record, refs)
     steps = []
     for op in job.operations:
         try:
@@ -103,7 +114,8 @@ class _Refused(Exception):
 def _apply(job: Job, op: Operation, rec: dict, cells: dict[str, str], refs: Refs, marc: bool) -> Step:
     t = job.type
     text = op.text(cells)
-    takes_text = op.kind != "remove_note" or op.column is not None or op.value is not None
+    removes = op.kind == "remove_note" or (op.kind == "marc_field" and op.settings.get("action") == "remove")
+    takes_text = not removes or op.column is not None or op.value is not None
     if text is None and takes_text:     # an empty cell: nothing for this record, never "clear" or "remove all"
         return Step(op, NOTHING, why="nothing in the file for this record")
     if op.kind in ("add_note", "replace_note", "remove_note"):
@@ -111,6 +123,16 @@ def _apply(job: Job, op: Operation, rec: dict, cells: dict[str, str], refs: Refs
             raise _Refused(f"its source is MARC, so its notes change in quickMARC (the {t.label}'s MARC record)")
         type_id = refs.id_for(t.note_types, op.settings["type"])
         return _note(op, rec, t.note_type_field, type_id, text)
+    if op.kind == "marc_field":
+        from . import marc as marc_ops
+
+        if not marc:
+            raise _Refused("its source isn't MARC, so it has no MARC record to change; set its FOLIO fields with "
+                           "the other operations")
+        if rec.get("_no_view"):
+            raise _Refused("quickMARC has no MARC record for it (it may be missing from SRS)")
+        outcome, before, after, detail, why = marc_ops.change(op.settings, rec, text)
+        return Step(op, outcome, f"marc:{marc_ops.tag_of(op.settings['tag'])}", before, after, detail, why)
     if op.kind == "add_statistical_code":
         code_id = refs.id_for("statistical_codes", text or "")
         codes = list(rec.get("statisticalCodeIds") or [])

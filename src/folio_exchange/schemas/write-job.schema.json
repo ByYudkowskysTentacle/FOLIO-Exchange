@@ -65,6 +65,20 @@
             "additionalProperties": false,
             "properties": {"from": {"$ref": "#/$defs/column"}, "value": {"type": "string", "minLength": 1}},
             "oneOf": [{"required": ["from"]}, {"required": ["value"]}]
+          },
+          "marc_field": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "One local MARC field (500 to 599, 900 to 998) on a MARC-source instance or holdings record, changed through quickMARC.",
+            "required": ["tag", "action"],
+            "properties": {
+              "tag": {"type": ["string", "integer"]},
+              "action": {"enum": ["add", "replace", "remove"]},
+              "from": {"$ref": "#/$defs/column"},
+              "value": {"type": "string", "minLength": 1},
+              "indicators": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "string", "minLength": 1, "maxLength": 1}},
+              "subfield": {"type": "string", "pattern": "^[a-z0-9]$"}
+            }
           }
         }
       }

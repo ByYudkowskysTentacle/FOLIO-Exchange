@@ -23,7 +23,7 @@ from pathlib import Path
 
 from ..client import FolioError
 from ..config import Site
-from . import account, ops, registry
+from . import account, marc, ops, registry
 from .engine import DEFAULT_MAX_ERRORS, ApplyRefused, Pacer, Result, Worked, audit, run_loop, write_one
 from .log import WriteLog
 from .preview import require_permissions, stamp
@@ -36,6 +36,7 @@ class UndoPlan:
     entries: list[dict]             # one per record the run applied and no undo has reversed yet
     folder: Path
     counts: dict[str, int] = field(default_factory=dict)
+    via_marc: bool = False          # the run changed MARC fields through quickMARC
 
     def lines(self) -> list[str]:
         c = self.counts
@@ -91,6 +92,10 @@ def reverse(record: dict, steps: list[dict]) -> Worked:
                 if not any(_same_note(n, gone) for n in notes):
                     notes.append(copy.deepcopy(gone))
             rec["notes"] = notes
+        elif s["kind"] == "marc_field":
+            note = marc.reverse(rec, d)
+            if note:
+                left.append(note)
         elif s["kind"] == "add_statistical_code":
             codes = list(rec.get("statisticalCodeIds") or [])
             if d.get("added") in codes:
@@ -115,6 +120,12 @@ def reverse(record: dict, steps: list[dict]) -> Worked:
     if left and not all("isn't there any more" in w for w in left):
         return Worked(ops.REFUSED, rec, before, after, why)
     return Worked(ops.DONE, rec, before, after, why or "nothing to undo")
+
+
+def read(client, t: registry.RecordType, record_id: str, via_marc: bool) -> dict:
+    if via_marc:
+        return marc.read_for(client, t, record_id, lambda r: True)
+    return client.get(t.path(record_id))
 
 
 def load_run(site: Site, run_id: int) -> tuple[dict, list[dict], list[int]]:
@@ -142,15 +153,18 @@ def prepare(site: Site, run_id: int, client, *, now: datetime | None = None) -> 
     run, changes, _undos = load_run(site, run_id)
     record_type = changes[0]["record_type"] if changes else "item"
     t = registry.record_type(record_type)
+    via_marc = any(s.get("kind") == "marc_field" for c in changes for s in c["operations"] or [])
     client.login()
-    require_permissions(client, sorted({t.read_permission, t.write_permission}))
+    require_permissions(client, sorted({t.read_permission} | (
+        {registry.QUICKMARC_READ_PERMISSION, registry.QUICKMARC_WRITE_PERMISSION} if via_marc
+        else {t.write_permission})))
     entries, counts = [], {}
     for c in changes:
         steps = c["operations"] or []
         fields = touched_fields(steps)
         entry = {"id": c["record_id"], "key": c["key"], "line": c["line"], "steps": steps, "fields": fields}
         try:
-            rec = client.get(t.path(c["record_id"]))
+            rec = read(client, t, c["record_id"], via_marc)
         except FolioError as exc:
             if exc.status != 404:
                 raise
@@ -169,7 +183,7 @@ def prepare(site: Site, run_id: int, client, *, now: datetime | None = None) -> 
     while folder.exists():
         folder = base / f"undo-{run_id}-{stamp(now)}-{n}"
         n += 1
-    plan = UndoPlan(run, record_type, entries, folder, counts)
+    plan = UndoPlan(run, record_type, entries, folder, counts, via_marc)
     _write_files(plan, now)
     return plan
 
@@ -202,9 +216,12 @@ def apply(site: Site, plan: UndoPlan, client, *, stop: Callable[[], bool] = lamb
     run_id = plan.run["id"]
 
     def one(entry: dict):
+        extra = {}
+        if plan.via_marc:
+            extra = {"read": lambda: read(client, t, entry["id"], True), "put": lambda v: marc.put_view(client, v)}
         return write_one(client, t, entry["id"], entry["digest"], entry["fields"],
                          lambda rec: reverse(rec, entry["steps"]), pacer, done_status="undone",
-                         changed="changed since the undo's preview")
+                         changed="changed since the undo's preview", **extra)
 
     with WriteLog(site.writes_path) as wl:
         wl.fail_unfinished()
@@ -217,9 +234,7 @@ def apply(site: Site, plan: UndoPlan, client, *, stop: Callable[[], bool] = lamb
             outcome, message = run_loop(wl, run, plan.record_type, todo, one, stop=stop, counts=counts,
                                         max_errors=max_errors)
         finally:
-            undos = [r["id"] for r in wl.runs_of(run_id, "undo")]
-            done = wl.done_in(undos, statuses=("undone", "unchanged"))
-            left = len([e for e in todo if e["id"] not in done])
+            left = len(todo) - sum(counts.values())
             if outcome == "finished":
                 message = f"finished undoing run {run_id}"
             wl.finish(run, outcome, counts, message)

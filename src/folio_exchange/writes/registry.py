@@ -189,14 +189,14 @@ def permissions_for(job) -> list[str]:
     """Every FOLIO permission a job needs, sorted: read and write its record type, find records by the job's key,
     and read the reference data its operations name. Eureka maps each to a capability (get -> view, put -> edit)."""
     t = record_type(job.record_type)
-    perms = {t.read_permission, t.write_permission}
+    perms = {t.read_permission}
+    # A marc_field job saves through quickMARC, never through the record's own endpoint.
+    perms |= {QUICKMARC_READ_PERMISSION, QUICKMARC_WRITE_PERMISSION} if job.uses_marc() else {t.write_permission}
     if job.match_key != "id":
         perms.add(t.collection_permission)
     for kind in job.refdata_kinds():
         perms.add(REFDATA[kind].permission)
-    if job.uses_marc():
-        perms |= {QUICKMARC_READ_PERMISSION, QUICKMARC_WRITE_PERMISSION, REFDATA["holdings_sources"].permission}
-    elif job.record_type == "holdings":
+    if job.record_type == "holdings":
         perms.add(REFDATA["holdings_sources"].permission)
     return sorted(perms)
 

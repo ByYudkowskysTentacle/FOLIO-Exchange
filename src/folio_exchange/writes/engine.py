@@ -51,7 +51,7 @@ class Result:
     outcome: str                # finished | stopped | limit
     counts: dict[str, int] = field(default_factory=dict)
     message: str = ""
-    left: int = 0               # changes not applied yet
+    left: int = 0               # changes this run didn't get to (stopped, or past --limit)
     command: str = "apply"
 
     def lines(self, job: str) -> list[str]:
@@ -66,6 +66,10 @@ class Result:
                 out.append(f"  {label + ':':<22} {c[key]:,}")
         if self.left:
             out.append(f"{self.left:,} changes are still to {self.command}. Run the same command again to carry on.")
+        elif c.get("failed") or c.get("conflict"):
+            out.append("To try the ones that didn't save again, run the same command.")
+        if self.command == "apply" and c.get("skipped"):
+            out.append(f"To include the records that changed, preview again: folio-exchange write preview {job}")
         out.append(f"The changes are logged: folio-exchange write log {self.run}")
         return out
 
@@ -169,14 +173,18 @@ Outcome = tuple[str, str, "int | None", "dict | None"]      # status, message, v
 
 def write_one(client, t: RecordType, record_id: str, expected: str, fields: list[str],
               work: Callable[[dict], Worked], pacer: Pacer, *, done_status: str = "applied",
-              changed: str = "changed since preview") -> Outcome:
+              changed: str = "changed since preview", read: Callable[[], dict] | None = None,
+              put: Callable[[dict], None] | None = None) -> Outcome:
     """Read the record; skip it when its touched fields no longer match ``expected`` (their digest when the
     preview read them); else work the change out from it again and PUT the whole record with its ``_version``.
-    One more try after a 409; a lost answer is read back, never resent."""
+    One more try after a 409; a lost answer is read back, never resent. ``read`` and ``put`` replace the record's
+    own GET and PUT (a marc_field job reads and saves through quickMARC)."""
     path = t.path(record_id)
+    read = read or (lambda: client.get(path))
+    put = put or (lambda rec: client.request("PUT", t.path(record_id, write=True), json=rec))
     for attempt in (1, 2):
         try:
-            rec = client.get(path)
+            rec = read()
         except WriteForbidden as exc:
             return "failed", f"403 reading the record: {exc}", None, None
         except FolioError as exc:
@@ -192,7 +200,7 @@ def write_one(client, t: RecordType, record_id: str, expected: str, fields: list
             return "skipped", f"refused now: {w.why}", None, None
         pacer.wait()
         try:
-            client.request("PUT", t.path(record_id, write=True), json=w.record)
+            put(w.record)
         except WriteConflict:
             if attempt == 1:
                 continue
@@ -200,7 +208,7 @@ def write_one(client, t: RecordType, record_id: str, expected: str, fields: list
         except WriteForbidden as exc:
             return "failed", f"403: {exc}", None, None
         except WriteUncertain as exc:
-            return _landed(client, path, fields, w, exc, done_status)
+            return _landed(read, fields, w, exc, done_status)
         except FolioError as exc:
             return "failed", str(exc), None, None
         version = rec.get("_version")
@@ -208,10 +216,10 @@ def write_one(client, t: RecordType, record_id: str, expected: str, fields: list
     raise AssertionError("unreachable")
 
 
-def _landed(client, path: str, fields: list[str], w: Worked, exc: Exception, done_status: str) -> Outcome:
+def _landed(read: Callable[[], dict], fields: list[str], w: Worked, exc: Exception, done_status: str) -> Outcome:
     """A write whose answer never came: read the record back to see whether it landed."""
     try:
-        rec = client.get(path)
+        rec = read()
     except FolioError:
         return "failed", f"no answer, and the record couldn't be read back to check: {exc}", None, None
     now = ops.touched(rec, fields)
@@ -275,6 +283,12 @@ def apply(site: Site, job: Job, folder: Path, plan: dict, client, *, limit: int 
         def work(rec: dict) -> Worked:
             p = ops.plan_record(job, rec, row, refs)
             return Worked(p.outcome, p.record, p.before, p.after, p.why if p.outcome == ops.REFUSED else "")
+        if job.uses_marc():
+            from . import marc
+
+            return write_one(client, t, entry["id"], entry["digest"], fields, work, pacer,
+                             read=lambda: marc.read_for(client, t, entry["id"], lambda r: ops.is_marc(job, r, refs)),
+                             put=lambda view: marc.put_view(client, view))
         return write_one(client, t, entry["id"], entry["digest"], fields, work, pacer)
 
     with WriteLog(site.writes_path) as wl:
@@ -293,8 +307,9 @@ def apply(site: Site, job: Job, folder: Path, plan: dict, client, *, limit: int 
             outcome, message = run_loop(wl, run, job.record_type, batch, one, stop=stop, counts=counts,
                                         max_errors=int(job.limits["max_errors"]))
         finally:
-            left = len(pending(plan, wl.done_in([*applies, run])))
-            if outcome == "finished" and left:
+            # Records this run tried and couldn't save (skipped, conflict, failed) aren't "left": they're counted.
+            left = len(todo) - sum(counts.values())
+            if outcome == "finished" and len(batch) < len(todo):
                 outcome, message = "limit", f"applied the first {len(batch):,} changes (--limit)"
             elif outcome == "finished":
                 message = "finished"

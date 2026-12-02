@@ -78,6 +78,7 @@ Each operation takes its text `from` a column of the values file, or one `value`
 | `remove_note` | Removes the notes of that type with that text, or with no `from` or `value`, every note of that type. |
 | `set_field` | Sets a field the record type allows, such as an item's `volume`, `copyNumber` or `temporaryLoanTypeId` (by the loan type's name). |
 | `add_statistical_code` | Makes sure the statistical code (by its code or name) is on the record. |
+| `marc_field` | Adds, replaces or removes one local field in the MARC record of an instance or holdings record, through quickMARC. See "MARC fields" below. |
 
 An empty cell means nothing for that record. It never clears a value or removes anything.
 
@@ -86,6 +87,28 @@ Running an operation twice changes nothing the second time, so a job can safely 
 `check: date` refuses a record whose text your feeds wouldn't read as a date. When the dates aren't written as `1998-03-15`, add `date_format` as in a feed's legacy settings, such as `date_format: '%m/%d/%Y'`.
 
 Some fields can never be set: an item's status and barcode, any ID or HRID, anything FOLIO works out itself, and the links between records. On a holdings record or instance whose source is MARC, fields that come from the MARC record can't be set either; change those in the MARC record.
+
+### MARC fields
+
+`marc_field` changes the MARC record behind an instance or holdings record whose source is MARC, the same way a cataloger's save in quickMARC does:
+
+```yaml
+operations:
+  - marc_field:
+      tag: 590                      # 500 to 599 or 900 to 998
+      action: add                   # add, replace or remove
+      from: local_note
+      indicators: [' ', ' ']        # optional; blank unless you say
+      subfield: a                   # optional; a unless you say
+```
+
+- `add` makes sure the record has that field with that text.
+- `replace` makes it the record's only field with that tag.
+- `remove` removes the fields with that tag and text, or with no `from` or `value`, every field with that tag.
+
+Only local notes and fields can be changed: 500 to 599 and 900 to 998. A job with `marc_field` holds only `marc_field` operations; put changes to FOLIO fields in a job of their own. A record whose source isn't MARC is refused, and so is one with no MARC record in FOLIO.
+
+The write account needs `marc-records-editor.item.get` and `marc-records-editor.item.put`, and can read the record type. It doesn't need to write instances or holdings records directly. Preview, apply, undo and the log work as for any job.
 
 ### The values file
 
@@ -113,7 +136,7 @@ Start with `--limit 10`, check those records in FOLIO, then apply the rest with 
 
 Apply won't use a preview when the job file, the values file, the FOLIO address or the write account has changed since, or the preview is more than 24 hours old. Preview again then.
 
-For each record, apply reads it again first. A record someone changed since the preview is skipped, never overwritten. If someone saves it in the moment between, apply reads it again and tries once more, then skips it. The run stops after `max_errors` failures, after five failures in a row, at the first refusal from FOLIO, or when you press Ctrl+C (it finishes the record in hand first). Only one write run at a time works on a site; feeds keep running meanwhile.
+For each record, apply reads it again first. A record someone changed since the preview is skipped, never overwritten. If someone saves it in the moment between, apply reads it again and tries once more, then skips it. The run stops after `max_errors` failures, after five failures in a row, at the first refusal from FOLIO, or when you press Ctrl+C (it finishes the record in hand first). Run the same command again to try the records that didn't save; preview again to include the ones that changed. Only one write run at a time works on a site; feeds keep running meanwhile.
 
 **Undo** reverses one apply run's own changes:
 
@@ -122,7 +145,7 @@ folio-exchange write log
 folio-exchange write undo 12
 ```
 
-It shows a preview of what it will change back, then asks for the job's name. Notes the run added are removed, notes it removed come back, and a field goes back to its old value only if it still holds the run's value. Anything someone changed since is left as it is, and the preview says so. An apply done in two parts (`--limit`, then the rest) is two runs, each undone on its own.
+It shows a preview of what it will change back, then asks for the job's name. Notes the run added are removed, notes it removed come back, a MARC field the run added comes out and the ones it removed or replaced come back, and a field goes back to its old value only if it still holds the run's value. Anything someone changed since is left as it is, and the preview says so. An apply done in two parts (`--limit`, then the rest) is two runs, each undone on its own.
 
 ## The log
 
@@ -155,6 +178,7 @@ legacy:
 
 - Write while `writes.enabled` is false, or as the account your feeds use.
 - Delete a record, create one, or create reference data.
+- Change a MARC field other than a local one (500 to 599, 900 to 998), or change MARC anywhere but through quickMARC.
 - Read or write user or patron data.
 - Apply anything without a preview and your typed confirmation; there's no `--yes`.
 - Send a change a second time without reading the record first.

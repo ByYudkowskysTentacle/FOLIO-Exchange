@@ -110,7 +110,7 @@ def require_permissions(client, needed: list[str]) -> bool:
     return have is None
 
 
-def find_records(client, job: Job, values: Values) -> list[Found]:
+def find_records(client, job: Job, values: Values, refs: Refs | None = None) -> list[Found]:
     """Each row's record, read by ID (one GET each, with its _version). By HRID or barcode, the IDs are found first
     with batched queries; no match and more than one match are reported, never guessed."""
     t = job.type
@@ -148,6 +148,10 @@ def find_records(client, job: Job, values: Values) -> list[Found]:
                 out.append(Found(row, "not_found", why=f"no {t.label} has ID {rid}"))
                 continue
             raise
+        if job.uses_marc():
+            from . import marc
+
+            rec = marc.view_for(client, rec, ops.is_marc(job, rec, refs))
         out.append(Found(row, "", rec))
     return out
 
@@ -177,7 +181,7 @@ def run_preview(site: Site, job: Job, client, *, now: datetime | None = None) ->
     unknown = check_permissions(client, job)
     refs = refdata.load(client, job.refdata_kinds())
     refdata.check(job, values, refs)
-    found = find_records(client, job, values)
+    found = find_records(client, job, values, refs)
     records = [plan_entry(job, f, refs) for f in found]
     counts: dict[str, int] = {}
     for r in records:

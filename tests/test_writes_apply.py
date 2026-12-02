@@ -235,6 +235,19 @@ def test_errors_stop_at_max_errors(pilot, folio, typed, capsys):
     assert len(puts(folio)) == 2 and last_run(pilot)["outcome"] == "stopped"
 
 
+def test_a_finished_run_with_a_failure_isnt_reported_as_limited(pilot, folio, typed, capsys):
+    """Regression: a record that failed was counted as left, so the run read "applied the first N (--limit)"."""
+    write(pilot, "preview", JOB)
+    folio.fail_put = [422]
+    assert write(pilot, "apply", JOB) == 0
+    out = capsys.readouterr().out
+    assert "--limit" not in out and "still to apply" not in out and "Failed:" in out
+    assert "To try the ones that didn't save again, run the same command." in out
+    assert last_run(pilot)["outcome"] == "finished"
+    assert write(pilot, "apply", JOB) == 0                     # and the same command tries it again
+    assert len(puts(folio)) == 4
+
+
 def test_five_failures_in_a_row_stop_the_run(pilot, folio, typed, capsys):
     rows_ = [PILOT_ROWS[0]] + [[U(n), "1998-03-15", ""] for n in range(21, 29)]
     write_values(pilot, rows_)
