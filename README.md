@@ -21,7 +21,7 @@ A **site** folder holds one FOLIO tenant's settings (`site.yaml`) and one file p
 
 - **FOLIO**, preferably on Eureka, and a FOLIO user that can read inventory, loans and reference data. `folio-exchange check` lists the permissions it needs and tests them.
 - **A PC** that your FOLIO accepts API traffic from (usually one inside the library's network) and that's on when runs are due. Windows 10 or 11 is the main target, with an installer and an hourly Windows scheduled task. On Linux, and untested on macOS, it runs from the command line, and `schedule` prints a crontab line instead.
-- **Python 3.10 or later.** The Windows installer can add it for you.
+- **Python 3.10 or later.** The Windows installer can add it for you. The desktop app needs the 64-bit Python from python.org, which is the one the installer adds.
 - **The vendor's SFTP account**, and its server key fingerprint if the vendor gives one, for real deliveries. A dry run needs neither.
 
 **Feeds today:** collectionHQ Academic – full MARC 21 bibs and a pipe-delimited item file with loan and renewal counts, over SFTP (the [file layout](https://github.com/ByYudkowskysTentacle/cHQ-FOLIO-Exchange-Recipe/blob/main/docs/layout.md) lists every column). Other feeds, such as OCLC WorldCat holdings and discovery layers, are candidates ([integration catalogue](docs/spec.md#integration-catalogue)). To ask for one, open a [recipe request](https://github.com/ByYudkowskysTentacle/FOLIO-Exchange/issues/new?template=recipe_request.yml).
@@ -30,9 +30,9 @@ A **site** folder holds one FOLIO tenant's settings (`site.yaml`) and one file p
 
 ### On a Windows PC
 
-Run the [installer](installer/README.md): download it and double-click `install.cmd`. It installs FOLIO-Exchange for your Windows user, with no administrator rights needed, puts a launcher on the desktop, offers to set up the hourly scheduled runs, and opens the setup page in your browser. For safety, the page opens only from the launcher, through a link that works once; if you close the browser, double-click the launcher again.
+Run the [installer](installer/README.md): download it and double-click `install.cmd`. It installs FOLIO-Exchange and its desktop app for your Windows user, with no administrator rights needed, puts a shortcut to the app on the desktop, offers to set up the hourly scheduled runs, and opens the app. The app also tells you when a new version is out. If the PC's Python can't run the app (see [Desktop app](#desktop-app-preview) below), the installer goes on without it: the desktop gets a launcher that opens the setup page in your browser instead, and for safety the page opens only from that launcher, through a link that works once.
 
-On that page you connect to FOLIO, then add as many vendor feeds as you need: choose a vendor's recipe, the locations and statuses to leave out and a schedule, then the vendor's SFTP server and password or key. Passwords go straight into Windows Credential Manager. A new feed starts paused, and until it has a delivery it's a dry run that sends nothing. The first delivery to each destination waits for you to review it. Vendors' recipes come from a curated list (today, collectionHQ, from [cHQ FOLIO Exchange Recipe](https://github.com/ByYudkowskysTentacle/cHQ-FOLIO-Exchange-Recipe)), and the page installs a new version only after you've seen what changed.
+In the app (or on that page) you connect to FOLIO, then add as many vendor feeds as you need: choose a vendor's recipe, the locations and statuses to leave out and a schedule, then the vendor's SFTP server and password or key. Passwords go straight into Windows Credential Manager. A new feed starts paused, and until it has a delivery it's a dry run that sends nothing. The first delivery to each destination waits for you to review it. Vendors' recipes come from a curated list (today, collectionHQ, from [cHQ FOLIO Exchange Recipe](https://github.com/ByYudkowskysTentacle/cHQ-FOLIO-Exchange-Recipe)), and FOLIO-Exchange installs a new version of one only after you've seen what changed.
 
 ### At the command line
 
@@ -65,7 +65,7 @@ The commands below work on the site in the current folder, or on the one named w
 | `folio-exchange upgrade chq` | Move a feed to a newer recipe version, after showing what changes |
 | `folio-exchange history --audit` | Who changed, released or upgraded what |
 | `folio-exchange ui` | The browser page: set up the site and its feeds, run them and review held runs. It opens through a one-time link; `--no-browser` prints the link instead |
-| `folio-exchange launcher` | Put a file on your desktop that opens that page with a double-click (again after closing the browser) |
+| `folio-exchange launcher` | Put a file on your desktop that opens that page with a double-click (again after closing the browser). On Windows, `--app` makes a shortcut that opens the desktop app instead |
 | `folio-exchange rename-site NAME` | Give the site folder a new name, such as the library's (also under Options on the page) |
 | `folio-exchange app` | Open the desktop app for this site |
 
@@ -75,7 +75,7 @@ The commands below work on the site in the current folder, or on the one named w
 
 A Windows desktop app, with a window of its own for each site, is in preview ([plan](docs/desktop-plan.md)). It does what the browser page does: it sets up a new site (connecting to FOLIO, then adding a vendor feed), shows and runs each feed, releases held deliveries, edits a feed's settings and delivery (with the SFTP server key check), stores its password or key, gets recipes from vendors and renames the site folder. It also registers the scheduled task and sets up alerts. The browser page stays available from the app (Ctrl+B).
 
-The installer doesn't include the app yet. It needs Qt (PySide6), an optional extra, and Python from python.org: some Python builds, such as Anaconda's, can't load Qt. In a development checkout (below):
+The Windows installer includes the app and puts a shortcut to it on the desktop. Only the app tells you when a new version is out, under Options, where it can also install it. The app needs Qt (PySide6), an optional extra, and the 64-bit Python from python.org: Anaconda's Python can't load Qt, and there's no Qt for a 32-bit Python. With such a Python the installer goes on without the app and says how to add it. In a development checkout (below):
 
 ```powershell
 .venv/Scripts/python -m pip install -c constraints.txt -e ".[desktop]"

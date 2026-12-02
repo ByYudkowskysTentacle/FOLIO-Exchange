@@ -169,24 +169,37 @@ def _carry_alert_secrets(site_alerts: dict, old: str, new: str) -> list[str]:
     return carried
 
 
-def _carry_launcher(old: Path, new: Path, folder: Path | None) -> str | None:
-    """Replace a launcher on the desktop made for the old folder with one for the new folder."""
+def _carry_launcher(old: Path, new: Path, folder: Path | None) -> list[str]:
+    """Replace the page's launcher and the app's shortcut on the desktop made for the old folder with ones for
+    the new folder. Returns the files made."""
     from . import launcher
 
     if folder is None:
-        return None
+        return []
     system = platform.system()
+    made = []
     path = folder / launcher.file_name(old, system)
     try:
-        if not path.is_file() or launcher.MARKER not in path.read_text(encoding="utf-8", errors="replace"):
-            return None
-        made = launcher.write(new, folder, launcher.program_path(), system)
-        if made != path:
-            path.unlink()
+        if launcher.is_ours(path):
+            done = launcher.write(new, folder, launcher.program_path(), system)
+            if done != path:
+                path.unlink()
+            made.append(str(done))
     except (OSError, ConfigError) as exc:
         log.warning("Could not replace the launcher %s: %s", path, exc)
-        return None
-    return str(made)
+    if system != "Windows":
+        return made
+    link = folder / launcher.shortcut_name(old)
+    try:
+        app = launcher.app_shortcut(link)
+        if app is not None:
+            done = launcher.write_shortcut(new, folder, app)
+            if done != link:
+                link.unlink()
+            made.append(str(done))
+    except (OSError, ConfigError) as exc:
+        log.warning("Could not replace the shortcut %s: %s", link, exc)
+    return made
 
 
 def rename_site(root: Path, name: str, *, via: str, desktop: Path | None = None,
@@ -235,9 +248,9 @@ def rename_site(root: Path, name: str, *, via: str, desktop: Path | None = None,
                      "new name.")
     from . import launcher
 
-    made = _carry_launcher(root, new, desktop if desktop is not None else launcher.desktop())
-    if made:
-        notes.append(f"The launcher on the desktop now opens the new folder: {made}.")
+    for made in _carry_launcher(root, new, desktop if desktop is not None else launcher.desktop()):
+        what = "shortcut" if made.lower().endswith(".lnk") else "launcher"
+        notes.append(f"The {what} on the desktop now opens the new folder: {made}.")
     from .desktop import places  # no Qt: the tray's list of sites, so the tray follows the folder
 
     places.rename_watched(root, new)
