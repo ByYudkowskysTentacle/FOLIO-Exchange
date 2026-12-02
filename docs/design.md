@@ -839,6 +839,11 @@ The settings are checked when `site.yaml` loads; the account is checked when a w
 | `writes/registry.py` | Record types (`RecordType`: item, holdings, instance; their read and write paths, permissions, match keys, note types and the fields a job may set, `Settable`), the reference data jobs may name (`REFDATA`), quickMARC's paths and permissions, the write module's own list of method and path pairs (`ALLOWED`) and `write_guard`; `permissions_for(job)` and `capability(permission)`. |
 | `writes/client.py` | `WriteClient(FolioClient)`: overrides only `request()`, which runs `write_guard` and its own retry rules; `WriteConflict` (409), `WriteForbidden` (403), `WriteUncertain` (a write whose answer never came). |
 | `writes/account.py` | The toggle and the write account: `problems(site)`, `require_enabled`, `client_for(site) -> WriteClient`, `password_source`, `granted(client)` (the account's permissions from `GET /users-keycloak/_self?expandPermissions=true`, or None when FOLIO won't say) and `missing(needed, have)`. |
+| `writes/job.py` | `load_job(site, name) -> Job`, `validate(data, name)`, `Operation`, `JobError`; the operations and their settings (`OPERATIONS`). |
+| `writes/inputs.py` | `read_values(job) -> Values` (rows with their line numbers, the file's digest). |
+| `writes/refdata.py` | `load(client, kinds) -> Refs`, `Refs.id_for(kind, name)`, `names_used`, `check(job, values, refs)`. |
+| `writes/ops.py` | `plan_record(job, record, cells, refs) -> RecordPlan` (each operation's `Step`), `touched_fields`, `digest`, `is_marc`. |
+| `writes/preview.py` | `run_preview(site, job, client) -> Preview`, `find_records`, `check_permissions`. |
 | `writes/cli.py` | The `write` commands (`run(site, argv)`, its own parser). |
 
 **`write_guard(method, path)`** runs before anything is sent. A patron path raises `PatronDataRefused` first, with one exception: `GET /users-keycloak/_self`, the write account's own record, read only for its list of permissions. `DELETE` is refused ("never deletes anything"), and so is any `POST` but the login paths ("never creates records"). Every other request must match a pair in `ALLOWED`, where `{id}` matches only a UUID, so no path can climb out of its template; a query string is allowed on a GET. `ALLOWED` holds the login, for each record type a GET and PUT of one record by ID and a GET of its collection (for matching by HRID or barcode), a GET of each kind of reference data, `GET /users-keycloak/_self`, and quickMARC's GET by `externalId` and PUT by ID.
@@ -847,10 +852,49 @@ The settings are checked when `site.yaml` loads; the account is checked when a w
 
 **Records.** Item, holdings and instance records are read and written one at a time by ID, and every PUT carries the `_version` it was read with; FOLIO's storage modules always check it, and refuse a stale or missing one with 409. A PUT sends the whole record as read, changed only where the job says.
 
+**Write jobs.** A job is `write-jobs/<job>.yaml` (schema `schemas/write-job.schema.json`; `job.py` checks more than the schema can):
+
+```yaml
+job: legacy-history             # the file's own name
+title: Legacy history notes
+record_type: item               # item | holdings | instance
+match: {key: id, column: item_id}      # id | hrid | barcode (barcode: items only)
+input: {file: inputs/legacy-history.csv}   # relative to write-jobs/
+operations:
+  - add_note: {type: Legacy date added, from: date_added, staff_only: true, check: date}
+  - add_note: {type: Legacy last checkout, from: last_checkout, check: date}
+limits: {max_records: 6000, max_errors: 10}   # defaults 10,000 (at most 100,000) and 10
+```
+
+Each operation takes its text `from` a column or as a fixed `value`, never both. Operations are idempotent, and an empty cell means nothing for that record, never "clear" or "remove all":
+
+| Operation | Does |
+| --- | --- |
+| `add_note {type, from\|value, staff_only, check, date_format}` | Makes sure a note of that type with that text and staff-only flag is there. `staff_only` is true unless the job says false. |
+| `replace_note {…the same}` | Makes the record's notes of that type exactly this one. |
+| `remove_note {type, from\|value}` | Removes the notes of that type with that text; with neither, every note of that type. |
+| `set_field {field, from\|value}` | Sets one of the record type's settable fields (`registry.RecordType.settable`): text, true or false, or a reference (a name, stored as its ID). |
+| `add_statistical_code {from\|value}` | Makes sure the code (by code, else by name) is on the record. |
+
+`check: date` refuses a record whose text the feeds wouldn't read as a date (`dates.legacy`, with the job's `date_format` as a feed's `legacy.date_format`), so a note written by a job reads back in the feed. A note longer than FOLIO takes (32,000 characters) is refused too. A record is all or nothing: when one operation refuses, none of its operations is applied.
+
+Settable fields, per record type: on items `discoverySuppress`, `copyNumber`, `volume`, `enumeration`, `chronology`, `numberOfPieces`, `descriptionOfPieces`, `itemIdentifier`, `accessionNumber`, `permanentLoanTypeId` and `temporaryLoanTypeId` (by the loan type's name). Never settable: status and barcode, any ID or HRID, anything FOLIO computes, and links between records.
+
+**The values file** (`inputs.py`) is CSV, UTF-8 with or without a byte-order mark, with a header row. A blank or repeated key (IDs compared without case), a missing column, a repeated column name, a row with more cells than columns, a file that isn't UTF-8 or more rows than `max_records` stops the preview, naming the line. Its SHA-256 goes in the plan.
+
+**Reference data** (`refdata.py`): every name the job and its values file use (note types, statistical codes, loan types) is looked up before any record is read, without regard to case or repeated spaces. A name that isn't in FOLIO, or that matches two records, stops the preview, listing every such name. The module never creates reference data.
+
+**Matching.** By ID, one GET per record (a key that isn't a UUID is reported, never sent). By HRID or barcode, the IDs are found with batched `==("a" or "b")` queries on the collection, then each record is read by ID for its `_version`; no match and more than one match are reported and skipped, never guessed.
+
+**The capability check.** Before reading records, preview (and apply) compares `registry.permissions_for(job)` with what `GET /users-keycloak/_self?expandPermissions=true` lists for the write account; a missing one stops the run, naming the permission and its Eureka capability. When FOLIO won't say (the call is refused, or its answer has no list), the run goes on and says that the first refusal will stop it.
+
+**`write preview <job>`** (`preview.py`) reads, works out each record's change (`ops.plan_record`) and writes `write-runs/<job>/<stamp>/`: `preview.csv` (one row per row of the values file: its line, key, record ID and HRID, the outcome – will change, already done, not found, no match, more than one match, refused, not a record ID – what changes, before, after, and why), `plan.json` (format 1: the job's and values file's paths and SHA-256, the FOLIO address and tenant, the write account, the touched fields, the counts, and for each record its `_version`, the digest of its touched fields as read (`ops.digest`), the touched fields before and after, and each operation's step with what apply and undo need: the note added, the notes removed, the old and new value) and `summary.txt`. Nothing is sent but GETs.
+
 **Commands.**
 
 | Command | Does |
 | --- | --- |
+| `write preview JOB` | Read every record the job names, work out each change and write it down (see above); changes nothing. Exit 1 when the job, its values file, its reference data or the write account's permissions stop it. |
 | `write status` | While writing is off, how to turn it on (exit 0). Otherwise the write account and where its password comes from, the read account, and each problem (exit 1 when there is one). |
 
 ## Testing
@@ -875,7 +919,7 @@ The settings are checked when `site.yaml` loads; the account is checked when a w
 - Installing an update from the app (16 Nov 2026): without Qt (`test_installing.py`: when Install is offered and why not, `updates.RELEASE_KEY` read only by the window's Install and set only where it's defined, no key never reaching the engine, the tag and key the engine gets, the order of the steps and their progress lines, the open windows and tray asked to quit only once the release is ready, a busy window waited for and said, one busy too long stopping the update and starting again the ones closed, minutes 5 to 15 waited out, the restart list, the line the next start says, the audit entry once per site, a window opened during the build closed too, nothing closed while one is busy, a helper that never ended said at the next start, a failed rollback said as it is, and a key from anywhere but `updates.RELEASE_KEY` failing an `ast` check) and with pytest-qt (`test_desktop_install.py`: the Install button and its absence with no key, in `notify` and `off`, on a pip install and in the test run itself; the question's words and its default; Cancel; a yes reaching the engine with `updates.RELEASE_KEY`; the update as the running action; each refusal shown in place, through the real engine; `quit-for-update` closing an idle window and the tray and refused by a busy one; "Updated to …", the line for an update that didn't finish, and the audit entry from a window or the tray; a window with a form open saying busy and keeping it, `may-quit` closing nothing, the install question closed by another window's update, the key checked again after the question, an unexpected failure said plainly, an unreachable site; label in name and unique mnemonics). The recovery before the release key is set (`test_swap_recovery.py`: renames tried again, a failed rollback saying what's where and, with no program left, a message box from the helper, a `program.outgoing` left by an update that worked kept as `program.previous`, one from an update that didn't finish still refused, an unreachable site stopping the update and a folder with no site skipped and said). The key in these tests is put in place only by the tests; nothing runs against a real install or site folder.
 - Custom recipes (13 Nov 2026): the core (`test_recipeops.py`: a new recipe saved, checked against the schema, listed as built on the site and audited once; reads worked out from fields and files; problems and settings a draft may not hold refused with nothing written; ids in use; a copy of `chq-academic` writing byte-identical files; only a recipe built here changed; a change in place reaching its feed and holding the changed layout; a change that would stop a feed loading refused; a file changed underneath) and the builder with pytest-qt (`test_desktop_builder.py`: built from nothing and offered to new feeds, each problem the form can tell said once beside its field and announced, the core's problems, a copy, a change in place with the delivery it holds, a file changed underneath kept and replaced, a save refused while another action runs). The builder is in `test_desktop_setup.py`'s checks of names, mnemonics and label in name.
 - PySide6 on Python 3.10 and 3.11 (13 Nov 2026, `test_desktop_places.py`): in a Python of their own, None, True and False gain their spare references once and only once (and nothing is touched on Python 3.12 and later), 30,000 rounds of each kind of losing call (emit, a disconnect that works and one that finds nothing, a call that returns nothing, one that returns no object) end with a clean exit, and `main` asks for the spare references before it looks for Qt. Regression: CI's Python 3.10 job passed every test and then aborted as Python exited, once the recipe builder's tests added enough Qt calls.
-- The write module (`test_writes_*.py`, helpers in `tests/writekit.py`): the mock FOLIO also answers GET and PUT of one record by ID with `_version` (409 when it is stale or missing), keeps what it was sent, and can fail, drop or forbid a write, or let another person save a record meanwhile. W1 (`test_writes_boundary.py`): who imports the write module, `run --due` never loading it, `write_guard`'s refusals (patron paths, DELETE, POST, paths off the list or climbing out of a template), the read guard unchanged, the write client's conflicts, refusals and writes never resent blind, the toggle, the separate account and its password.
+- The write module (`test_writes_*.py`, helpers in `tests/writekit.py`): the mock FOLIO also answers GET and PUT of one record by ID with `_version` (409 when it is stale or missing), keeps what it was sent, and can fail, drop or forbid a write, or let another person save a record meanwhile. W1 (`test_writes_boundary.py`): who imports the write module, `run --due` never loading it, `write_guard`'s refusals (patron paths, DELETE, POST, paths off the list or climbing out of a template), the read guard unchanged, the write client's conflicts, refusals and writes never resent blind, the toggle, the separate account and its password. W2 (`test_writes_preview.py`): the pilot job's preview record by record, a second preview that finds the notes there, every refusal of a job file and a values file, reference data missing or named twice, matching by HRID and barcode, each operation on items, empty cells, the capability check, and the write password never written down.
 - Every bug fix gets a regression test.
 
 ## Deliberately not in this build

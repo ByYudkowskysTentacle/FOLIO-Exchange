@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ByYudkowskysTentacle/FOLIO-Exchange/schemas/write-job.schema.json",
+  "title": "FOLIO-Exchange write job",
+  "description": "A file in the site's write-jobs/ folder: which records to change, from which values file, and how. Every operation is idempotent; an empty cell means nothing for that record, never clear the value. The program checks more than this schema (settable fields per record type, reference data in FOLIO).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["job", "record_type", "match", "input", "operations"],
+  "properties": {
+    "job": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$", "description": "The job's name; the file is write-jobs/<job>.yaml."},
+    "title": {"type": "string"},
+    "record_type": {"enum": ["item", "holdings", "instance"]},
+    "match": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "column"],
+      "properties": {
+        "key": {"enum": ["id", "hrid", "barcode"], "description": "barcode: items only."},
+        "column": {"type": "string", "minLength": 1}
+      }
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file"],
+      "properties": {
+        "file": {"type": "string", "pattern": "\\.[cC][sS][vV]$", "description": "CSV, UTF-8 with or without a byte-order mark, with a header row; relative to write-jobs/."}
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max_records": {"type": "integer", "minimum": 1, "maximum": 100000, "default": 10000},
+        "max_errors": {"type": "integer", "minimum": 1, "default": 10}
+      }
+    },
+    "operations": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "minProperties": 1,
+        "maxProperties": 1,
+        "additionalProperties": false,
+        "properties": {
+          "add_note": {"$ref": "#/$defs/note"},
+          "replace_note": {"$ref": "#/$defs/note"},
+          "remove_note": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type"],
+            "properties": {"type": {"type": "string", "minLength": 1}, "from": {"$ref": "#/$defs/column"}, "value": {"type": "string", "minLength": 1}},
+            "not": {"required": ["from", "value"]}
+          },
+          "set_field": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["field"],
+            "properties": {"field": {"type": "string", "minLength": 1}, "from": {"$ref": "#/$defs/column"}, "value": {"type": ["string", "boolean", "number"]}},
+            "oneOf": [{"required": ["from"]}, {"required": ["value"]}]
+          },
+          "add_statistical_code": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {"from": {"$ref": "#/$defs/column"}, "value": {"type": "string", "minLength": 1}},
+            "oneOf": [{"required": ["from"]}, {"required": ["value"]}]
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "column": {"type": "string", "minLength": 1, "description": "A column of the values file."},
+    "note": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": {"type": "string", "minLength": 1, "description": "A note type's name, looked up in FOLIO."},
+        "from": {"$ref": "#/$defs/column"},
+        "value": {"type": "string", "minLength": 1, "maxLength": 32000},
+        "staff_only": {"type": "boolean", "default": true},
+        "check": {"enum": ["date"], "description": "Refuse a record whose text the feeds wouldn't read as a date."},
+        "date_format": {"type": "string", "description": "How the dates are written, as in a feed's legacy.date_format (with check: date)."}
+      },
+      "oneOf": [{"required": ["from"]}, {"required": ["value"]}]
+    }
+  }
+}

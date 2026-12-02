@@ -28,6 +28,8 @@ def build_parser() -> argparse.ArgumentParser:
                                        "confirmation, a change log and undo. Off until site.yaml turns it on.")
     sub = p.add_subparsers(dest="action", required=True, metavar="ACTION")
     sub.add_parser("status", help="whether writing is on, the write account, and where its password comes from")
+    pv = sub.add_parser("preview", help="read every record a job names and show what would change; changes nothing")
+    pv.add_argument("job", help="the job's name: write-jobs/<job>.yaml")
     return p
 
 
@@ -44,7 +46,19 @@ def cmd_status(site: Site, _args) -> int:
     return 1 if found else 0
 
 
-HANDLERS = {"status": cmd_status}
+def cmd_preview(site: Site, args) -> int:
+    from . import preview
+    from .job import load_job
+
+    account.require_enabled(site)
+    job = load_job(site, args.job)
+    client = account.client_for(site)
+    pv = preview.run_preview(site, job, client)
+    print("\n".join(pv.summary_lines()))
+    return 0
+
+
+HANDLERS = {"status": cmd_status, "preview": cmd_preview}
 
 
 def run(site_arg: str | None, argv: list[str], *, verbose: bool = False) -> int:
