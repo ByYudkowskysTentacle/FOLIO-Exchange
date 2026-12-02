@@ -18,6 +18,7 @@
 - [Build design](design.md) – the v1 build contract: files, modules, the command line and tests.
 - [Wording guide](wording.md) – how text in the desktop app should read.
 - [Security policy](../SECURITY.md) – how to report a security problem privately.
+- [Release checklist](updates-plan.md#release-checklist) – how the maintainer makes a release that installs can update to, with [`tools/release.py`](../tools/release.py): `prepare` makes the source zip and `SHA256SUMS` from the tag, the maintainer signs them offline, and `verify` checks the signed folder with the app's own code before anything is attached.
 
 ## Direction and status
 
@@ -59,4 +60,5 @@
 - **Phases and gates** – the roadmap in the [spec sheet](spec.md#roadmap). Gate 1 is collectionHQ accepting a library's first delivery; gate 2 is a second vendor's recipe that needs no core code change.
 - **The pilot library** – the first library setting up FOLIO-Exchange. It isn't named in these docs.
 - **Batches 1 to 5, D1 to D8, U0 to U3** – work packages in the [improvement plan](improvement-plan.md), the desktop app's phases in its [plan](desktop-plan.md), and the in-app updates' phases in [theirs](updates-plan.md).
+- **Release key** – the project's Ed25519 key pair. The maintainer keeps the private half offline and signs each release's `SHA256SUMS` with it; the public half, in `updates.RELEASE_KEY`, checks that signature before an update installs.
 - **The tray** – the FOLIO-Exchange icon in the Windows taskbar's notification area. It shows each watched site's feeds and tells you when a scheduled run is held, blocked or fails, with no window open.
