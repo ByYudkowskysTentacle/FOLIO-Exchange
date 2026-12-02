@@ -151,6 +151,13 @@ PATHS = {
 # One record by ID, read and written (the write module): path prefix -> data key.
 BY_ID = {"/item-storage/items/": "items", "/holdings-storage/holdings/": "holdingsRecords",
          "/inventory/instances/": "instances"}
+# mod-inventory refuses a PUT to /inventory/instances/{id} that changes one of these on an instance whose source is
+# MARC (its InstancesController's blocked-field list, as of Trillium).
+MARC_BLOCKED_INSTANCE = ("hrid", "source", "title", "indexTitle", "alternativeTitles", "series", "identifiers",
+                         "contributors", "editions", "physicalDescriptions", "instanceFormatIds", "languages",
+                         "publication", "publicationFrequency", "publicationRange", "notes", "electronicAccess",
+                         "subjects", "classifications", "instanceTypeId", "modeOfIssuanceId", "precedingTitles",
+                         "succeedingTitles", "dates")
 # Fields storage works out itself: what a PUT sends for them is dropped and the stored value kept.
 COMPUTED = ("effectiveCallNumberComponents", "effectiveShelvingOrder", "effectiveLocationId", "metadata")
 
@@ -288,6 +295,12 @@ class MockFolio:
                         return self._text(400, "The record's id does not match the path")
                     if body.get("hrid") != stored.get("hrid"):
                         return self._text(400, "The HRID can not be changed")
+                    if key == "instances" and "MARC" in str(stored.get("source") or ""):
+                        changed = [f for f in MARC_BLOCKED_INSTANCE if body.get(f) != stored.get(f)]
+                        if changed:
+                            return self._send(422, {"errors": [{"message": "Instance is controlled by MARC record, "
+                                                                "these fields are blocked and can not be updated: "
+                                                                + ",".join(changed)}]})
                     current = mock.version(rid)
                     if body.get("_version") != current:
                         return self._text(409, f"Cannot update record {rid} because it has been changed "
