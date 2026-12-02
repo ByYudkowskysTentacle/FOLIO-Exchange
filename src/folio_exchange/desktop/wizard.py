@@ -332,6 +332,8 @@ class FeedWizard(Page):
                 return
         elif n == 2:
             self._keep()
+            if not self.legacy.check():
+                return
         elif n == 3:
             self._keep()
             bad = ("Enter a schedule, or choose one above." if not self.W["schedule"]

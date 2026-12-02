@@ -111,7 +111,7 @@ def legacy_format_problem(pattern: object) -> str | None:
     sample = datetime(1998, 3, 15)
     try:
         ok = datetime.strptime(sample.strftime(pattern), pattern).date() == sample.date()
-    except ValueError:
+    except (ValueError, re.error):  # re.error: a code used twice, e.g. "%d/%m/%Y %d"
         ok = False
     return None if ok else f"{pattern!r} cannot read dates back; use a pattern such as %d/%m/%Y"
 

@@ -30,6 +30,7 @@ import requests
 from . import credentials, delivery, notify, runner, schedule
 from .client import FolioClient, probe, tls_verify
 from .config import SITE_DEFAULTS, SITE_FILE, Site, load_site, merge, read_yaml, write_yaml
+from .dates import legacy_format_problem
 from .errors import ConfigError, FxError, RecipeError
 from .history import History
 from .recipe import ID_RE, RESERVED_FEED_NAMES, Recipe, RecipeLibrary, collision_with, load_all
@@ -54,7 +55,9 @@ FILTER_KEYS: dict[str, type] = {
     "include_items_without_barcode": bool, "bibs_without_items": bool,
     "exclude_item_statuses": list, "include_location_codes": list, "exclude_location_codes": list,
 }
-LEGACY_KEYS = ("circ_count_note_type", "created_date_note_type", "last_circ_date_note_type")
+NOTE_TYPE_KEYS = ("circ_count_note_type", "created_date_note_type", "last_circ_date_note_type")
+# The note types, and the pattern their dates are written in when free text cannot read them.
+LEGACY_KEYS = (*NOTE_TYPE_KEYS, "date_format")
 EDITABLE = ("title", "schedule", "file_prefix", "filters", "checks", "legacy")
 
 
@@ -84,6 +87,12 @@ def schedule_problem(text: str) -> str | None:
     except ConfigError as exc:
         return str(exc)
     return None
+
+
+def date_format_problem(text: str | None) -> str | None:
+    """Why ``legacy.date_format`` cannot read the notes' dates, as a sentence; None when it can, or is empty."""
+    problem = legacy_format_problem(text.strip()) if text and text.strip() else None
+    return f"{problem[:1].upper()}{problem[1:]}." if problem else None
 
 
 def own_comments(path: Path, header: str) -> bool:
@@ -406,8 +415,14 @@ def _apply(raw: dict, values: dict, recipe: Recipe | None) -> list[str]:
         legacy = dict(raw.get("legacy") or {})
         for key, value in given.items():
             if value is not None and not isinstance(value, str):
-                raise ConfigError(f"legacy.{key}: expected a note type name.")
-            put(key, (value or "").strip() or None, legacy)
+                what = "a date pattern such as %d/%m/%Y" if key == "date_format" else "a note type name"
+                raise ConfigError(f"legacy.{key}: expected {what}.")
+            value = (value or "").strip() or None
+            if key == "date_format" and value:
+                problem = legacy_format_problem(value)
+                if problem:
+                    raise ConfigError(f"legacy.date_format: {problem}.")
+            put(key, value, legacy)
         put("legacy", legacy)
     return [k for k in EDITABLE if repr(raw.get(k)) != before[k]]
 
@@ -493,7 +508,7 @@ def add_feed(site: Site, library: RecipeLibrary, name: str, uses: str, values: d
 def save_feed(site: Site, library: RecipeLibrary, name: str, values: dict, *, version: str | None,
               via: str = "ui") -> dict:
     """Change a feed's everyday settings (title, schedule, file prefix, filters, item-count check, legacy note
-    types). The layout and the delivery are not changed here."""
+    types and their date format). The layout and the delivery are not changed here."""
     path, raw, old = _open_feed(site, name, version)
     changed = _apply(raw, values, _recipe_for(library, raw.get("uses")))
     if changed:

@@ -540,6 +540,60 @@ def test_settings_are_reviewed_before_and_after_then_saved(qtbot, site):
     assert w.feed.title.text() == "Academic (cHQ)"
 
 
+def test_the_date_format_of_migrated_notes_is_set_beside_the_note_types(qtbot, site):
+    # Regression: the form offered only the note types, so legacy.date_format had to be typed into the feed file.
+    w = window(qtbot, site)
+    d = open_settings(qtbot, w)
+    field = d.legacy.date_format
+    assert field.text() == "" and field.placeholderText() == "e.g. Migrated %Y-%m-%d"
+    assert field.accessibleName() == "Settings: Date format"
+    assert field.accessibleDescription() == model.LEGACY_HELP["date_format"]
+    field.setText("Migrated")
+    click(qtbot, d.review_button)
+    assert d.pages.currentIndex() == 0 and field.hasFocus()                # refused before the review
+    assert d.legacy.rows.shown_problems() == ["'Migrated' has no day or month or year; use a pattern such as "
+                                              "%d/%m/%Y."]
+    field.setText("Migrated %Y-%m-%d")
+    click(qtbot, d.review_button)
+    assert not d.legacy.rows.shown_problems() and field.accessibleDescription() == model.LEGACY_HELP["date_format"]
+    review = QTextDocument()
+    review.setHtml(d.review_text.text())
+    assert "Date format: none → Migrated %Y-%m-%d" in review.toPlainText()
+    click(qtbot, d.save_button)
+    qtbot.waitUntil(lambda: w.settings_dialog is None, timeout=LONG)
+    settled(qtbot, w)
+    assert read_yaml(site / "feeds" / "chq.yaml")["legacy"] == {
+        "circ_count_note_type": "Legacy circ count", "created_date_note_type": "Legacy created date",
+        "date_format": "Migrated %Y-%m-%d"}
+    assert "Date format (date_format): Migrated %Y-%m-%d" in w.feed.legacy.text()     # the Settings tab
+    d = open_settings(qtbot, w)
+    assert d.legacy.date_format.text() == "Migrated %Y-%m-%d"
+
+
+def test_the_wizard_takes_the_date_format_of_migrated_notes(qtbot, site):
+    w = window(qtbot, site)
+    w.select("add")
+    wz = w.wizard
+    qtbot.waitUntil(lambda: wz.recipe_list.count() > 0, timeout=LONG)
+    click(qtbot, wz.next_button)
+    wz.name_edit.setText("dated")
+    click(qtbot, wz.next_button)
+    qtbot.waitUntil(lambda: wz.choices is not None, timeout=LONG)
+    assert wz.legacy.date_format.accessibleName() == "New feed: Date format"
+    wz.legacy.date_format.setText("%d/%m")
+    click(qtbot, wz.next_button)
+    assert wz.step() == 2 and "'%d/%m' has no year" in " ".join(wz.legacy.rows.shown_problems())
+    wz.legacy.date_format.setText("Migrated %Y-%m-%d")
+    click(qtbot, wz.next_button)
+    assert wz.step() == 3 and not wz.legacy.rows.shown_problems()
+    click(qtbot, wz.next_button)
+    facts = {k: v.text() for k, v in wz.summary.values.items()}
+    assert facts["Migrated values"] == "Date format: Migrated %Y-%m-%d"
+    click(qtbot, wz.add_button)
+    qtbot.waitUntil(lambda: (site / "feeds" / "dated.yaml").exists() and w.jobs.running() is None, timeout=LONG)
+    assert read_yaml(site / "feeds" / "dated.yaml")["legacy"] == {"date_format": "Migrated %Y-%m-%d"}
+
+
 def test_settings_that_cannot_be_saved_say_why_beside_the_field(qtbot, site, heard):
     w = window(qtbot, site)
     d = open_settings(qtbot, w)

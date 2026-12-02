@@ -24,7 +24,8 @@ const SCHEDULES = [["Sun 03:30", "Weekly, on Sunday at 03:30"], ["daily 03:30", 
 const FILTER_LISTS = ["exclude_location_codes", "exclude_item_statuses", "include_location_codes"];
 const FILTER_FLAGS = ["include_suppressed_instances", "include_suppressed_items", "include_suppressed_holdings",
                       "include_items_without_barcode", "bibs_without_items"];
-const LEGACY_KEYS = ["circ_count_note_type", "created_date_note_type", "last_circ_date_note_type"];
+const NOTE_TYPE_KEYS = ["circ_count_note_type", "created_date_note_type", "last_circ_date_note_type"];
+const LEGACY_KEYS = [...NOTE_TYPE_KEYS, "date_format"];          // the note types, then their date format
 const SETTING_NAMES = {
   title: "Title", schedule: "Schedule", file_prefix: "File name prefix",
   exclude_location_codes: "Locations left out", exclude_item_statuses: "Item statuses left out",
@@ -38,6 +39,7 @@ const SETTING_NAMES = {
   circ_count_note_type: "Loan count from the old system",
   created_date_note_type: "Date added in the old system",
   last_circ_date_note_type: "Last loan date in the old system",
+  date_format: "Date format",
 };
 
 // A feed name that is free: the recipe's own (chq), else chq-2, chq-3 and so on.
@@ -559,11 +561,12 @@ const LEGACY_HELP = {
   circ_count_note_type: "The item note type holding each item's loan count from the old system. It is added to FOLIO's own count.",
   created_date_note_type: "The item note type holding the date each item was added in the old system.",
   last_circ_date_note_type: "The item note type holding each item's last loan date in the old system.",
+  date_format: "Leave it empty for dates like 1998-03-15 or 3/15/1998. For notes like “Migrated 2020-07-07”, enter Migrated %Y-%m-%d.",
 };
 
 function legacyFields(prefix, legacy, types) {
   const inputs = {};
-  const rows = LEGACY_KEYS.map((k) => {
+  const rows = NOTE_TYPE_KEYS.map((k) => {
     const id = `${prefix}-${k.replace(/_/g, "-")}`;
     const current = (legacy || {})[k] || "";
     let input;
@@ -578,6 +581,8 @@ function legacyFields(prefix, legacy, types) {
     inputs[k] = input;
     return field(input, SETTING_NAMES[k], LEGACY_HELP[k]);
   });
+  inputs.date_format = textInput(`${prefix}-date-format`, (legacy || {}).date_format || "", { placeholder: "e.g. Migrated %Y-%m-%d" });
+  rows.push(field(inputs.date_format, SETTING_NAMES.date_format, LEGACY_HELP.date_format));
   const el = h("details", { class: "more", open: LEGACY_KEYS.some((k) => (legacy || {})[k]) },
     h("summary", { text: "Items migrated from an older system" }),
     h("p", { class: "help", text: "If loan counts and dates from your old system were kept in item notes when you moved to FOLIO, " +

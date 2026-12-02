@@ -248,6 +248,15 @@ def test_the_setup_forms_check_what_the_page_checks():
     assert model.schedule_words("manual") == "Only when run by hand"
 
 
+def test_a_settings_form_sends_the_date_format_of_migrated_notes():
+    base = model.settings_base({"legacy": {"circ_count_note_type": "Old loans", "date_format": None}})
+    form = json.loads(json.dumps(base))
+    form["legacy"]["date_format"] = "Migrated %Y-%m-%d"
+    assert model.settings_changes(base, form) == ({"legacy": {"date_format": "Migrated %Y-%m-%d"}},
+                                                  [("Date format", "none", "Migrated %Y-%m-%d")])
+    assert model.LEGACY_KEYS == setupops.LEGACY_KEYS                        # the form sends what the core takes
+
+
 def test_a_settings_form_sends_only_what_changed_and_says_so():
     base = model.settings_base({"title": "cHQ", "schedule": "Sun 03:30", "file_prefix": "chq",
                                 "filters": {"exclude_location_codes": ["A", "B"], "include_suppressed_items": False},

@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .. import setupops
 from . import model, theme
 
 SCHEDULE_HELP = ("For example: daily 06:00, Mon,Thu 06:00 or monthly 15 01:00 (days 1 to 28). Times are in the "
@@ -304,7 +305,8 @@ class SchedulePicker(QWidget):
 
 
 class LegacyFields(QWidget):
-    """The item note types that hold loan counts and dates from an older system, or None."""
+    """The item note types that hold loan counts and dates from an older system, or None, and the date format of
+    those notes, empty when their dates read as they are."""
 
     def __init__(self, prefix: str) -> None:
         super().__init__()
@@ -315,13 +317,17 @@ class LegacyFields(QWidget):
                          "FOLIO, choose the note types that hold them so the vendor gets the full history. "
                          "Otherwise, leave these as None.", "Items migrated from an older system"))
         self.boxes: dict[str, QComboBox] = {}
-        for key in model.LEGACY_KEYS:
+        for key in model.NOTE_TYPE_KEYS:
             box = QComboBox()
             box.setAccessibleName(f"{prefix}: {model.setting_name(key)}")
             self.boxes[key] = box
             self.rows.add(f"{model.setting_name(key)}:", box, model.LEGACY_HELP[key])
+        self.date_format = edit(f"{prefix}: {model.setting_name('date_format')}",
+                                placeholder="e.g. Migrated %Y-%m-%d")
+        self.rows.add(f"{model.setting_name('date_format')}:", self.date_format, model.LEGACY_HELP["date_format"])
 
     def set_values(self, legacy: dict, types: list[str] | None) -> None:
+        self.rows.clear()
         for key, box in self.boxes.items():
             current = (legacy or {}).get(key) or ""
             box.clear()
@@ -336,10 +342,20 @@ class LegacyFields(QWidget):
                 box.setCurrentIndex(at)
             elif types is None:
                 box.setEditText(current)
+        self.date_format.setText((legacy or {}).get("date_format") or "")
 
     def value(self) -> dict[str, str | None]:
-        out = {}
+        out: dict[str, str | None] = {}
         for key, box in self.boxes.items():
             text = box.currentText().strip() if box.isEditable() else str(box.currentData() or "")
             out[key] = None if text in ("", "None") else text
+        out["date_format"] = self.date_format.text().strip() or None
         return out
+
+    def check(self) -> bool:
+        """False, with the problem shown beside the field, when the date format can't read dates."""
+        self.rows.clear()
+        problem = setupops.date_format_problem(self.date_format.text())
+        if problem:
+            self.rows.fail(self.date_format, problem)
+        return problem is None

@@ -45,12 +45,15 @@ SCHEDULES = (("Sun 03:30", "Weekly, on Sunday at 03:30"), ("daily 03:30", "Daily
 FILTER_LISTS = ("exclude_location_codes", "exclude_item_statuses", "include_location_codes")
 FILTER_FLAGS = ("include_suppressed_instances", "include_suppressed_items", "include_suppressed_holdings",
                 "include_items_without_barcode", "bibs_without_items")
-LEGACY_KEYS = ("circ_count_note_type", "created_date_note_type", "last_circ_date_note_type")
+NOTE_TYPE_KEYS = setupops.NOTE_TYPE_KEYS
+LEGACY_KEYS = setupops.LEGACY_KEYS                      # the note types, then their date format
 LEGACY_HELP = {
     "circ_count_note_type": "The item note type holding each item's loan count from the old system. It's added to "
                             "FOLIO's own count.",
     "created_date_note_type": "The item note type holding the date each item was added in the old system.",
     "last_circ_date_note_type": "The item note type holding each item's last loan date in the old system.",
+    "date_format": "Leave it empty for dates like 1998-03-15 or 3/15/1998. For notes like “Migrated 2020-07-07”, "
+                   "enter Migrated %Y-%m-%d.",
 }
 MISSING_LOCATION = "not a location in this FOLIO"
 MISSING_STATUS = "not a FOLIO item status"
@@ -72,6 +75,7 @@ SETTING_NAMES = {
     "circ_count_note_type": "Loan count from the old system",
     "created_date_note_type": "Date added in the old system",
     "last_circ_date_note_type": "Last loan date in the old system",
+    "date_format": "Date format",
 }
 DELIMITERS = {"|": "pipe |", ",": "comma", "\t": "tab"}
 # A sentence that names a command the app has a button for (run, preview, build, release, history, pause and
