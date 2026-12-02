@@ -13,7 +13,7 @@ import pytest
 from sitekit import FOLIO_TEST_PASSWORD, make_feed
 
 from folio_exchange import client as client_mod
-from folio_exchange import ui, views
+from folio_exchange import setupops, ui, views
 from folio_exchange.config import load_site
 from folio_exchange.errors import ConfigError
 from folio_exchange.history import History
@@ -836,6 +836,27 @@ console.log(JSON.stringify({
     assert over["filters"]["exclude_location_codes"] == ["B", "A"]                 # untouched: the file's value
     assert over["filters"]["include_suppressed_items"] is True and over["checks"]["min_item_ratio"] == 0
     assert over["legacy"] == {"circ_count_note_type": None, "created_date_note_type": "Old date"}
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js to run the page's script")
+def test_the_page_sends_the_date_format_of_migrated_notes():
+    # Regression: the page's settings form and wizard offered only the note types, not legacy.date_format.
+    script = _pure_helpers() + """
+const base = { title: "CHQ", schedule: "Sun 03:30", file_prefix: "chq",
+  filters: { exclude_location_codes: [], exclude_item_statuses: [], include_location_codes: [] },
+  checks: { min_item_ratio: 0.9 }, legacy: { circ_count_note_type: "Old count" } };
+const form = JSON.parse(JSON.stringify(base));
+form.legacy.date_format = "Migrated %Y-%m-%d";
+console.log(JSON.stringify({ keys: LEGACY_KEYS, changed: settingsChanges(base, form) }));
+"""
+    out = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
+    assert out["keys"] == list(setupops.LEGACY_KEYS)                         # what the core takes
+    assert out["changed"] == {"values": {"legacy": {"date_format": "Migrated %Y-%m-%d"}},
+                              "changes": [{"what": "Date format", "before": "none", "after": "Migrated %Y-%m-%d"}]}
+    js = _web("app.js")
+    # one field beside the note types, in both the settings form and the wizard (legacyFields)
+    assert 'inputs.date_format = textInput(`${prefix}-date-format`' in js
+    assert 'placeholder: "e.g. Migrated %Y-%m-%d"' in js
 
 
 def test_add_feed_starts_from_the_recipes_defaults():

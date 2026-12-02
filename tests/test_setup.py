@@ -150,6 +150,38 @@ def test_a_stale_form_or_a_bad_value_changes_nothing(site):
     assert path.read_bytes() == before
 
 
+def test_the_legacy_date_format_is_saved_and_a_bad_one_is_refused_with_why(site):
+    # Regression: save_feed took only the note types, so a library whose notes read "Migrated 2020-07-07" had to
+    # set legacy.date_format by editing the feed file.
+    s = load_site(site)
+    path = site / "feeds" / "chq.yaml"
+    notes = read_yaml(path)["legacy"]
+    v = setupops.feed_settings(s, lib(s), "chq")["version"]
+    assert setupops.feed_settings(s, lib(s), "chq")["legacy"]["date_format"] is None
+    out = setupops.save_feed(s, lib(s), "chq", {"legacy": {"date_format": " Migrated %Y-%m-%d "}}, version=v)
+    assert out["changed"] == ["legacy"] and out["legacy"]["date_format"] == "Migrated %Y-%m-%d"
+    assert read_yaml(path)["legacy"] == {**notes, "date_format": "Migrated %Y-%m-%d"}     # the note types kept
+    before = path.read_bytes()
+    for pattern, why in (("Migrated", "'Migrated' has no day or month or year"), ("%d/%m", "has no year"),
+                         ("%d/%m/%Y %d", "cannot read dates back"), (12, "expected a date pattern")):
+        with pytest.raises(ConfigError, match=f"^legacy.date_format: .*{why}"):
+            setupops.save_feed(s, lib(s), "chq", {"legacy": {"date_format": pattern}}, version=out["version"])
+    assert path.read_bytes() == before                                       # nothing written
+    out = setupops.save_feed(s, lib(s), "chq", {"legacy": {"date_format": ""}}, version=out["version"])
+    assert read_yaml(path)["legacy"] == notes and out["legacy"]["date_format"] is None   # emptied: dropped
+
+
+def test_a_new_feed_takes_the_legacy_date_format_too(site):
+    s = load_site(site)
+    with pytest.raises(ConfigError, match="has no year"):
+        setupops.add_feed(s, lib(s), "fresh", "chq-academic", {"legacy": {"date_format": "%d/%m"}})
+    assert not (site / "feeds" / "fresh.yaml").exists()
+    setupops.add_feed(s, lib(s), "fresh", "chq-academic",
+                      {"legacy": {"created_date_note_type": "Old created", "date_format": "%d/%m/%Y"}})
+    assert read_yaml(site / "feeds" / "fresh.yaml")["legacy"] == {"created_date_note_type": "Old created",
+                                                                  "date_format": "%d/%m/%Y"}
+
+
 def test_a_hand_edited_feed_is_kept_as_bak(site):
     s = load_site(site)
     path = site / "feeds" / "chq.yaml"

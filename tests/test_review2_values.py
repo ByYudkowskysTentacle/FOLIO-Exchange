@@ -83,6 +83,8 @@ def test_date_format_is_checked():
     assert "no day" in legacy_format_problem("%m/%Y")
     assert "no day or month" in legacy_format_problem("%Y")
     assert legacy_format_problem(12)
+    # Regression: a code used twice made strptime raise re.error, so the check crashed instead of saying why.
+    assert "cannot read dates back" in legacy_format_problem("%d/%m/%Y %d")
 
 
 def test_zone_conversion_out_of_range_returns_none():

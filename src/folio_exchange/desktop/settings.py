@@ -219,6 +219,7 @@ class SettingsDialog(QDialog):
     def show_review(self) -> None:
         """Check the form and show what would change."""
         self.rows.clear()
+        self.legacy.rows.clear()
         self.problem.hide()
         t = self.ratio.text().strip()
         try:
@@ -233,6 +234,8 @@ class SettingsDialog(QDialog):
                else setupops.schedule_problem(values["schedule"]))
         if bad:
             self.rows.fail(self.schedule.custom, bad)
+            return
+        if not self.legacy.check():
             return
         self.send, changes = model.settings_changes(self.base, values)
         self.review_title.setText("Review changes" if changes else "Nothing has changed")
