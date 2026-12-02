@@ -480,6 +480,7 @@ class RowBuilder:
     def build(self, item, holdings, instance, loans) -> dict                  # folio-chq-extract's, with strict legacy notes
     unparsed: dict[str, dict]     # legacy setting -> {"count", "examples": up to 5 item HRIDs}: notes not read
 ```
+**Call numbers** go out once and on one line. Each part of FOLIO's effective call number, and the item's own call number, has its whitespace collapsed (`_one_line`): a line break typed as on a spine label would otherwise split a row of a delimited file. A suffix the call number already ends with, as whole words, is left out of `call_number`, `call_number_full` and `call_number_suffix` (`_own_suffix`). FOLIO fills each part an item lacks from its holdings, so an item holding the whole number ("HD6960 .C355 2007") under holdings that split it into a call number ("HD6960") and a suffix (".C355 2007"), as one library's migration did, would otherwise read "HD6960 .C355 2007 .C355 2007". A suffix that only shares characters with the end ("QA76 .B37" and "37") is kept. folio-chq-extract's legacy tool does neither; the mock FOLIO has no suffixes, so byte parity holds.
 
 **marc.py** – folio-chq-extract's functions; `MarcBuilder(output: dict, date_fmt)` reads `embed_items` and `item_field.{tag, subfields, strip_existing, max_per_record}`; `date_fmt(name, value)` formats date fields with the output's `date_format` and `options.timezone`. `finalize` always sets 001 and 999 ff $i (see "Output bytes") and keeps the counters, size limits and item shedding.
 
