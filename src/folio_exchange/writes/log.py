@@ -174,11 +174,13 @@ class WriteLog:
             return self._rows("SELECT * FROM changes WHERE run=? AND status=? ORDER BY id", (run_id, status))
         return self._rows("SELECT * FROM changes WHERE run=? ORDER BY id", (run_id,))
 
-    def done_in(self, run_ids: list[int]) -> dict[str, str]:
-        """Record ID -> status for records applied or found already done by any of these runs (for resuming)."""
+    def done_in(self, run_ids: list[int], statuses: tuple[str, ...] = ("applied", "unchanged")) -> dict[str, str]:
+        """Record ID -> status for records these runs finished with (applied or found already done, by default),
+        so a run started again carries on."""
         if not run_ids:
             return {}
         marks = ",".join("?" * len(run_ids))
+        smarks = ",".join("?" * len(statuses))
         rows = self.db.execute(f"SELECT record_id, status FROM changes WHERE run IN ({marks}) AND status IN "
-                               "('applied', 'unchanged')", tuple(run_ids)).fetchall()
+                               f"({smarks})", (*run_ids, *statuses)).fetchall()
         return {r[0]: r[1] for r in rows}

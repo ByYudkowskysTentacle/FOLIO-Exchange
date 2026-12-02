@@ -10,6 +10,8 @@ answer never came is read back to see whether it landed; it's never sent a secon
 The run stops when errors reach ``limits.max_errors``, after five failures in a row, at the first 403, and cleanly
 when asked (Ctrl+C); it keeps to ``writes.max_per_second``. Run again, it skips what an earlier apply of the same
 preview applied, and carries on. It holds ``data/write.lock``, apart from the feeds' ``run.lock``.
+
+``write_one`` and ``run_loop`` are shared with undo, which writes records back the same careful way.
 """
 from __future__ import annotations
 
@@ -31,14 +33,16 @@ from .inputs import digest_of, norm_key, read_values
 from .job import Job, load_job
 from .log import WriteLog, site_audit
 from .preview import PLAN_FORMAT, check_permissions
+from .registry import RecordType
 
 log = logging.getLogger(__name__)
 
 FAILURES_IN_A_ROW = 5
+DEFAULT_MAX_ERRORS = 10
 
 
 class ApplyRefused(FxError):
-    """Apply won't start: no preview, a stale one, or something changed since it was made."""
+    """Apply (or undo) won't start: no preview, a stale one, or something changed since it was made."""
 
 
 @dataclass
@@ -47,29 +51,41 @@ class Result:
     outcome: str                # finished | stopped | limit
     counts: dict[str, int] = field(default_factory=dict)
     message: str = ""
-    left: int = 0               # changes of the preview not applied yet
+    left: int = 0               # changes not applied yet
+    command: str = "apply"
 
     def lines(self, job: str) -> list[str]:
         c = self.counts
+        done = "Undone:" if self.command == "undo" else "Applied:"
         out = [f"Run {self.run}: {self.message}" if self.message else f"Run {self.run}: {self.outcome}.",
-               f"  Applied:               {c.get('applied', 0):,}",
-               f"  Already done:          {c.get('unchanged', 0):,}"]
-        for key, label in (("skipped", "Changed since preview"), ("conflict", "Saved by someone else"),
-                           ("failed", "Failed")):
+               f"  {done:<22} {c.get('applied', 0) + c.get('undone', 0):,}",
+               f"  {'Already done:':<22} {c.get('unchanged', 0):,}"]
+        for key, label in (("skipped", "Changed since preview" if self.command == "apply" else "Left as they are"),
+                           ("conflict", "Saved by someone else"), ("failed", "Failed")):
             if c.get(key):
                 out.append(f"  {label + ':':<22} {c[key]:,}")
         if self.left:
-            out.append(f"{self.left:,} changes are still to apply. Run `folio-exchange write apply {job}` again to "
-                       "carry on.")
+            out.append(f"{self.left:,} changes are still to {self.command}. Run the same command again to carry on.")
         out.append(f"The changes are logged: folio-exchange write log {self.run}")
         return out
+
+
+@dataclass
+class Worked:
+    """A record's change worked out from the record as just read."""
+    outcome: str                # change | done | refused
+    record: dict
+    before: dict
+    after: dict
+    why: str = ""
 
 
 def previews(site: Site, job: str) -> list[Path]:
     base = site.write_runs_dir / job
     if not base.is_dir():
         return []
-    return sorted((p for p in base.iterdir() if (p / "plan.json").is_file()), key=lambda p: p.name)
+    return sorted((p for p in base.iterdir() if p.name[:1].isdigit() and (p / "plan.json").is_file()),
+                  key=lambda p: p.name)
 
 
 def newest_plan(site: Site, job: Job, *, now: datetime | None = None) -> tuple[Path, dict]:
@@ -88,27 +104,35 @@ def newest_plan(site: Site, job: Job, *, now: datetime | None = None) -> tuple[P
     if Path(plan.get("values_file", "")) != job.input_file or not job.input_file.is_file() or \
             digest_of(job.input_file) != plan.get("values_digest"):
         raise ApplyRefused(f"The values file changed since the preview ({folder.name}).{again}")
+    check_same_place(site, plan, again)
+    if plan.get("write_account") != account.account(site):
+        raise ApplyRefused(f"The preview was made as {plan.get('write_account')}, and the write account is now "
+                           f"{account.account(site)}.{again}")
+    check_fresh(site, plan, again, now)
+    return folder, plan
+
+
+def check_same_place(site: Site, plan: dict, again: str) -> None:
     f = plan.get("folio") or {}
     if (f.get("base_url"), f.get("tenant")) != (site.folio["base_url"], site.folio["tenant"]):
         raise ApplyRefused(f"The preview was made against {f.get('base_url')} ({f.get('tenant')}), and this site now "
                            f"connects to {site.folio['base_url']} ({site.folio['tenant']}).{again}")
-    if plan.get("write_account") != account.account(site):
-        raise ApplyRefused(f"The preview was made as {plan.get('write_account')}, and the write account is now "
-                           f"{account.account(site)}.{again}")
+
+
+def check_fresh(site: Site, plan: dict, again: str, now: datetime | None = None) -> None:
     now = now or datetime.now(timezone.utc)
     made = datetime.fromisoformat(plan["created"])
     hours = int(site.writes["preview_valid_hours"])
     if now - made > timedelta(hours=hours):
         raise ApplyRefused(f"The preview is from {made.astimezone():%Y-%m-%d %H:%M}, more than {hours} hours ago "
                            f"(writes.preview_valid_hours), so FOLIO may have changed since.{again}")
-    return folder, plan
 
 
 def pending(plan: dict, done: dict[str, str]) -> list[dict]:
     return [r for r in plan["records"] if r["outcome"] == "change" and r["id"] not in done]
 
 
-class _Pacer:
+class Pacer:
     def __init__(self, per_second: float, clock=time.monotonic, sleep=time.sleep) -> None:
         self.gap = 1.0 / float(per_second)
         self.clock, self.sleep = clock, sleep
@@ -139,6 +163,98 @@ def prepare(site: Site, job_name: str, *, now: datetime | None = None) -> tuple[
     return job, folder, plan, prev, todo
 
 
+# ------------------------------------------------------------------ one record, written the careful way
+Outcome = tuple[str, str, "int | None", "dict | None"]      # status, message, version after, touched after
+
+
+def write_one(client, t: RecordType, record_id: str, expected: str, fields: list[str],
+              work: Callable[[dict], Worked], pacer: Pacer, *, done_status: str = "applied",
+              changed: str = "changed since preview") -> Outcome:
+    """Read the record; skip it when its touched fields no longer match ``expected`` (their digest when the
+    preview read them); else work the change out from it again and PUT the whole record with its ``_version``.
+    One more try after a 409; a lost answer is read back, never resent."""
+    path = t.path(record_id)
+    for attempt in (1, 2):
+        try:
+            rec = client.get(path)
+        except WriteForbidden as exc:
+            return "failed", f"403 reading the record: {exc}", None, None
+        except FolioError as exc:
+            if exc.status == 404:
+                return "failed", "the record isn't in FOLIO any more", None, None
+            return "failed", f"couldn't read the record: {exc}", None, None
+        if ops.digest(ops.touched(rec, fields)) != expected:
+            return "skipped", changed, None, None
+        w = work(rec)
+        if w.outcome == ops.DONE:
+            return "unchanged", w.why or "already done", rec.get("_version"), w.after
+        if w.outcome == ops.REFUSED:
+            return "skipped", f"refused now: {w.why}", None, None
+        pacer.wait()
+        try:
+            client.request("PUT", t.path(record_id, write=True), json=w.record)
+        except WriteConflict:
+            if attempt == 1:
+                continue
+            return "conflict", "saved by someone else twice while this run worked on it; skipped", None, None
+        except WriteForbidden as exc:
+            return "failed", f"403: {exc}", None, None
+        except WriteUncertain as exc:
+            return _landed(client, path, fields, w, exc, done_status)
+        except FolioError as exc:
+            return "failed", str(exc), None, None
+        version = rec.get("_version")
+        return done_status, w.why, (version + 1 if isinstance(version, int) else None), w.after
+    raise AssertionError("unreachable")
+
+
+def _landed(client, path: str, fields: list[str], w: Worked, exc: Exception, done_status: str) -> Outcome:
+    """A write whose answer never came: read the record back to see whether it landed."""
+    try:
+        rec = client.get(path)
+    except FolioError:
+        return "failed", f"no answer, and the record couldn't be read back to check: {exc}", None, None
+    now = ops.touched(rec, fields)
+    if now == w.after:
+        return done_status, "saved (the answer was lost; read back to check)", rec.get("_version"), w.after
+    if now == w.before:
+        return "failed", "not saved (the answer was lost; read back to check)", None, None
+    return "failed", "the answer was lost and the record now holds something else; check it in FOLIO", None, None
+
+
+def run_loop(wl: WriteLog, run: int, record_type: str, entries: list[dict],
+             one: Callable[[dict], Outcome], *, max_errors: int, stop: Callable[[], bool],
+             counts: dict[str, int]) -> tuple[str, str]:
+    """Write each entry with ``one`` and log it, keeping the stop rules. Returns (outcome, message)."""
+    errors = in_a_row = 0
+    try:
+        for entry in entries:
+            if stop():
+                return "stopped", "stopped when asked; nothing was left half done"
+            status, msg, version_after, after = one(entry)
+            counts[status] = counts.get(status, 0) + 1
+            wl.add(run, record_type, entry["id"], status, line=entry.get("line"), key=entry.get("key"),
+                   operations=entry.get("steps"), before=entry.get("before"), after=after,
+                   version_before=entry.get("version"), version_after=version_after, message=msg or None)
+            if status in ("failed", "conflict"):
+                errors += 1
+                in_a_row += status == "failed"
+            else:
+                in_a_row = 0
+            if status == "failed" and msg.startswith("403"):
+                return "stopped", f"stopped at a refusal from FOLIO ({msg})"
+            if errors >= max_errors:
+                return "stopped", f"stopped after {errors} errors (limits.max_errors)"
+            if in_a_row >= FAILURES_IN_A_ROW:
+                return "stopped", f"stopped after {in_a_row} failures in a row"
+    except KeyboardInterrupt:
+        return "stopped", "stopped when asked"
+    except FolioError as exc:
+        return "stopped", f"stopped: {exc}"
+    return "finished", ""
+
+
+# ------------------------------------------------------------------ apply
 def apply(site: Site, job: Job, folder: Path, plan: dict, client, *, limit: int | None = None,
           stop: Callable[[], bool] = lambda: False, sleep=time.sleep, clock=time.monotonic) -> Result:
     """Apply a preview checked by ``prepare``. Hold the write lock while calling it (``locked``)."""
@@ -150,9 +266,16 @@ def apply(site: Site, job: Job, folder: Path, plan: dict, client, *, limit: int 
     refs = refdata.load(client, job.refdata_kinds())
     refdata.check(job, values, refs)
     fields = plan["touched"]
-    max_errors = int(job.limits["max_errors"])
-    pacer = _Pacer(site.writes["max_per_second"], clock, sleep)
+    pacer = Pacer(site.writes["max_per_second"], clock, sleep)
     counts = {"applied": 0, "unchanged": 0, "skipped": 0, "conflict": 0, "failed": 0}
+
+    def one(entry: dict) -> Outcome:
+        row = cells[norm_key(job, entry["key"])]
+
+        def work(rec: dict) -> Worked:
+            p = ops.plan_record(job, rec, row, refs)
+            return Worked(p.outcome, p.record, p.before, p.after, p.why if p.outcome == ops.REFUSED else "")
+        return write_one(client, t, entry["id"], entry["digest"], fields, work, pacer)
 
     with WriteLog(site.writes_path) as wl:
         wl.fail_unfinished()
@@ -165,40 +288,12 @@ def apply(site: Site, job: Job, folder: Path, plan: dict, client, *, limit: int 
                        folder=str(folder), of_run=prev)
         audit(site, "write apply started", {"job": job.name, "run": run, "preview": folder.name,
                                             "records": len(batch), "limit": limit})
-        errors = in_a_row = 0
-        outcome, message = "finished", ""
+        outcome, message = "stopped", "stopped"
         try:
-            for entry in batch:
-                if stop():
-                    outcome, message = "stopped", "stopped when asked; nothing was left half done"
-                    break
-                status, msg, version_after, after = _one(client, job, t, entry, cells[norm_key(job, entry["key"])],
-                                                         refs, fields, pacer)
-                counts[status] += 1
-                wl.add(run, job.record_type, entry["id"], status, line=entry["line"], key=entry["key"],
-                       operations=entry["steps"], before=entry["before"], after=after,
-                       version_before=entry["version"], version_after=version_after, message=msg)
-                if status in ("failed", "conflict"):
-                    errors += 1
-                    in_a_row += status == "failed"
-                else:
-                    in_a_row = 0
-                if msg.startswith("403"):
-                    outcome, message = "stopped", f"stopped at a refusal from FOLIO ({msg})"
-                    break
-                if errors >= max_errors:
-                    outcome, message = "stopped", f"stopped after {errors} errors (limits.max_errors)"
-                    break
-                if in_a_row >= FAILURES_IN_A_ROW:
-                    outcome, message = "stopped", f"stopped after {in_a_row} failures in a row"
-                    break
-        except KeyboardInterrupt:
-            outcome, message = "stopped", "stopped when asked"
-        except FolioError as exc:
-            outcome, message = "stopped", f"stopped: {exc}"
+            outcome, message = run_loop(wl, run, job.record_type, batch, one, stop=stop, counts=counts,
+                                        max_errors=int(job.limits["max_errors"]))
         finally:
-            done = wl.done_in([*applies, run])
-            left = len(pending(plan, done))
+            left = len(pending(plan, wl.done_in([*applies, run])))
             if outcome == "finished" and left:
                 outcome, message = "limit", f"applied the first {len(batch):,} changes (--limit)"
             elif outcome == "finished":
@@ -207,57 +302,6 @@ def apply(site: Site, job: Job, folder: Path, plan: dict, client, *, limit: int 
             audit(site, "write apply", {"job": job.name, "run": run, "outcome": outcome, "counts": counts,
                                         "left": left})
     return Result(run, outcome, counts, message, left)
-
-
-def _one(client, job: Job, t, entry: dict, cells: dict, refs, fields: list[str], pacer: _Pacer
-         ) -> tuple[str, str, int | None, dict | None]:
-    """Apply one record: (status, message, version after, touched fields after)."""
-    path = t.path(entry["id"])
-    for attempt in (1, 2):
-        try:
-            rec = client.get(path)
-        except FolioError as exc:
-            if isinstance(exc, WriteForbidden):
-                return "failed", f"403 reading the record: {exc}", None, None
-            return "failed", f"couldn't read the record: {exc}", None, None
-        if ops.digest(ops.touched(rec, fields)) != entry["digest"]:
-            return "skipped", "changed since preview", None, None
-        plan = ops.plan_record(job, rec, cells, refs)
-        if plan.outcome == ops.DONE:
-            return "unchanged", "already done", rec.get("_version"), plan.after
-        if plan.outcome == ops.REFUSED:
-            return "skipped", f"refused now: {plan.why}", None, None
-        pacer.wait()
-        try:
-            client.request("PUT", t.path(entry["id"], write=True), json=plan.record)
-        except WriteConflict:
-            if attempt == 1:
-                continue
-            return "conflict", "saved by someone else twice while this run worked on it; skipped", None, None
-        except WriteForbidden as exc:
-            return "failed", f"403: {exc}", None, None
-        except WriteUncertain as exc:
-            return _landed(client, path, fields, plan, exc)
-        except FolioError as exc:
-            return "failed", str(exc), None, None
-        version = rec.get("_version")
-        return "applied", "", (version + 1 if isinstance(version, int) else None), plan.after
-    raise AssertionError("unreachable")
-
-
-def _landed(client, path: str, fields: list[str], plan: ops.RecordPlan, exc: Exception
-            ) -> tuple[str, str, int | None, dict | None]:
-    """A write whose answer never came: read the record back to see whether it landed."""
-    try:
-        rec = client.get(path)
-    except FolioError:
-        return "failed", f"no answer, and the record couldn't be read back to check: {exc}", None, None
-    now = ops.touched(rec, fields)
-    if now == plan.after:
-        return "applied", "saved (the answer was lost; read back to check)", rec.get("_version"), plan.after
-    if now == plan.before:
-        return "failed", "not saved (the answer was lost; read back to check)", None, None
-    return "failed", "the answer was lost and the record now holds something else; check it in FOLIO", None, None
 
 
 def locked(site: Site):

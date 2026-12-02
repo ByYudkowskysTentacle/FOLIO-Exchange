@@ -139,9 +139,10 @@ def _apply(job: Job, op: Operation, rec: dict, cells: dict[str, str], refs: Refs
         shown_old = _shown(refs, s.refdata, old)
         if old == new:
             return Step(op, DONE, name, shown_old, shown_old, why="already set")
+        had = name in rec                    # undo takes away a field the record didn't have
         rec[name] = new
         return Step(op, CHANGE, name, shown_old, _shown(refs, s.refdata, new),
-                    {"field": name, "old": copy.deepcopy(old), "new": new, "had": name in rec})
+                    {"field": name, "old": copy.deepcopy(old), "new": new, "had": had})
     raise _Refused(f"{op.kind} can't be applied to a {t.label}")
 
 

@@ -97,12 +97,15 @@ def run_folder(site: Site, job: Job, now: datetime) -> Path:
 def check_permissions(client, job: Job) -> bool:
     """Stop before reading records when FOLIO says the write account lacks a permission the job needs. True when
     FOLIO wouldn't say (the run then stops at its first refusal)."""
-    needed = registry.permissions_for(job)
+    return require_permissions(client, registry.permissions_for(job))
+
+
+def require_permissions(client, needed: list[str]) -> bool:
     have = account.granted(client)
     lacking = account.missing(needed, have)
     if lacking:
         listed = "\n".join(f"  - {p} (capability {registry.capability(p)})" for p in lacking)
-        raise account.AccountProblem(f"The write account {client.username} lacks what this job needs. Ask the FOLIO "
+        raise account.AccountProblem(f"The write account {client.username} lacks what this needs. Ask the FOLIO "
                                      f"administrator to add these to its role:\n{listed}")
     return have is None
 

@@ -40,6 +40,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("job", help="the job's name")
     ap.add_argument("--limit", type=int, metavar="N", help="apply only the next N changes, to check them in FOLIO "
                                                            "first")
+    ud = sub.add_parser("undo", help="reverse an apply run's own changes, after a preview and the typed job name")
+    ud.add_argument("run", type=int, help="the apply run's number (see write log)")
     lg = sub.add_parser("log", help="the write runs, or one run's changes; works while writing is off")
     lg.add_argument("run", nargs="?", type=int, help="a run's number")
     lg.add_argument("--job", help="only this job's runs")
@@ -146,6 +148,35 @@ def cmd_apply(site: Site, args) -> int:
     return 0 if result.outcome in ("finished", "limit") else 1
 
 
+def cmd_undo(site: Site, args) -> int:
+    from . import engine, undo
+
+    account.require_enabled(site)
+    try:
+        with engine.locked(site):
+            run, changes, _undos = undo.load_run(site, args.run)
+            if not changes:
+                print(f"Nothing of run {args.run} is left to undo.")
+                return 0
+            client = account.client_for(site)
+            plan = undo.prepare(site, args.run, client)
+            n = plan.counts.get("change", 0)
+            if not n:
+                print("\n".join(plan.lines()[:-1]))
+                print("Nothing to change back.")
+                return 0
+            lines = [*plan.lines(), "", f"This changes {n:,} record{'' if n == 1 else 's'} back in FOLIO ({site.folio['base_url']}, "
+                                        f"tenant {site.folio['tenant']}) as {account.account(site)}."]
+            if not confirm_by_name(run["job"], lines):
+                return 1
+            with _StopFlag() as stop:
+                result = undo.apply(site, plan, client, stop=stop)
+    except LockBusy:
+        raise FxError(LOCK_BUSY) from None
+    print("\n".join(result.lines(run["job"])))
+    return 0 if result.outcome == "finished" else 1
+
+
 def _counts(c: dict | None) -> str:
     return ", ".join(f"{k} {v:,}" for k, v in (c or {}).items() if v)
 
@@ -188,7 +219,7 @@ def cmd_log(site: Site, args) -> int:
     return 0
 
 
-HANDLERS = {"status": cmd_status, "preview": cmd_preview, "apply": cmd_apply, "log": cmd_log}
+HANDLERS = {"status": cmd_status, "preview": cmd_preview, "apply": cmd_apply, "undo": cmd_undo, "log": cmd_log}
 
 
 def run(site_arg: str | None, argv: list[str], *, verbose: bool = False) -> int:
