@@ -84,7 +84,7 @@ OUTPUT_DEFAULTS: dict[str, dict[str, Any]] = {
 }
 COLUMN_KEYS = ("header", "field", "required")
 LINKS = {"999 ff $i": "instance_id", "001": "instance_hrid"}
-RESERVED_FEED_NAMES = {"folio", "smtp", "webhook", "heartbeat", "all"}
+RESERVED_FEED_NAMES = {"folio", "folio-write", "smtp", "webhook", "heartbeat", "all"}
 
 
 # ------------------------------------------------------------------ versions

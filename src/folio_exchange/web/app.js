@@ -18,7 +18,7 @@ const $ = (id) => document.getElementById(id);
 
 // ---- pure helpers: begin (no page access; tests run this block with Node)
 const FEED_NAME = /^[a-z0-9][a-z0-9-]*$/;
-const RESERVED_NAMES = ["folio", "smtp", "webhook", "all"];
+const RESERVED_NAMES = ["folio", "folio-write", "smtp", "webhook", "heartbeat", "all"];
 const SCHEDULES = [["Sun 03:30", "Weekly, on Sunday at 03:30"], ["daily 03:30", "Daily at 03:30"],
                    ["monthly 1 03:30", "Monthly, on the 1st at 03:30"], ["manual", "Only when run by hand"]];
 const FILTER_LISTS = ["exclude_location_codes", "exclude_item_statuses", "include_location_codes"];

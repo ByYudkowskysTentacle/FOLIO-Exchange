@@ -122,6 +122,17 @@ def default_data() -> dict:
         U(5): marc_content("in00000000005", "No items here"),
     }
     data.update({"instances": instances, "holdingsRecords": holdings, "items": items, "loans": loans, "srs": srs})
+    # Reference data only the write module reads (the builders never do, so byte parity is untouched).
+    data.update({
+        "statisticalCodes": [{"id": U(361), "code": "LEGACY", "name": "Migrated from the old system"},
+                             {"id": U(362), "code": "WEED", "name": "Weeding candidate"}],
+        "holdingsNoteTypes": [{"id": U(371), "name": "Legacy holdings note"}, {"id": U(372), "name": "Binding"}],
+        "instanceNoteTypes": [{"id": U(381), "name": "General note"}, {"id": U(382), "name": "Legacy bib note"}],
+        "holdingsRecordsSources": [{"id": U(391), "name": "FOLIO", "source": "folio"},
+                                   {"id": U(392), "name": "MARC", "source": "folio"}],
+        "instanceStatuses": [{"id": U(395), "name": "Cataloged", "code": "cat"},
+                             {"id": U(396), "name": "Uncataloged", "code": "uncat"}],
+    })
     return data
 
 
@@ -132,7 +143,16 @@ PATHS = {
     "/identifier-types": "identifierTypes", "/classification-types": "classificationTypes",
     "/instance-storage/instances": "instances", "/holdings-storage/holdings": "holdingsRecords",
     "/item-storage/items": "items", "/loan-storage/loans": "loans",
+    "/statistical-codes": "statisticalCodes", "/holdings-note-types": "holdingsNoteTypes",
+    "/instance-note-types": "instanceNoteTypes", "/holdings-sources": "holdingsRecordsSources",
+    "/instance-statuses": "instanceStatuses",
 }
+
+# One record by ID, read and written (the write module): path prefix -> data key.
+BY_ID = {"/item-storage/items/": "items", "/holdings-storage/holdings/": "holdingsRecords",
+         "/inventory/instances/": "instances"}
+# Fields storage works out itself: what a PUT sends for them is dropped and the stored value kept.
+COMPUTED = ("effectiveCallNumberComponents", "effectiveShelvingOrder", "effectiveLocationId", "metadata")
 
 
 class MockFolio:
@@ -146,6 +166,17 @@ class MockFolio:
         self.expire_tokens = False
         self.valid_tokens: set[str] = set()
         self.password = "secret"         # what a login must give (a test may make it more distinctive)
+        self.passwords = {"fx-writer": "write-secret"}   # other accounts' passwords (the write module's)
+        self.token_users: dict[str, str] = {}
+        # The write module's side: versions of records read or written by ID, what was written, and hooks.
+        self.versions: dict[str, int] = {}
+        self.writes: list[dict] = []      # {"method", "path", "body", "user"} of every write received
+        self.fail_put: list[int] = []     # status codes to answer the next N PUTs with (nothing saved)
+        self.drop_put: list[bool] = []    # drop the next N PUTs' connections, after saving (True) or not
+        self.before_put = None            # callable(key, record_id): another person's edit between read and write
+        self.forbid: set[str] = set()     # path prefixes answered 403 (a permission the account lacks)
+        self.self_permissions: list[str] | None = None    # /users-keycloak/_self's list; None: no list given
+        self.self_status = 200            # what /users-keycloak/_self answers
         handler = self._handler()
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
@@ -178,6 +209,18 @@ class MockFolio:
             out.sort(key=lambda r: r["id"])
         return out
 
+    def find(self, key: str, record_id: str) -> dict | None:
+        return next((r for r in self.data[key] if r.get("id") == record_id), None)
+
+    def version(self, record_id: str) -> int:
+        return self.versions.setdefault(record_id, 1)
+
+    def edit(self, key: str, record_id: str, change) -> None:
+        """Another person's save in FOLIO: ``change(record)`` edits it, and its version goes up."""
+        with self.lock:
+            change(self.find(key, record_id))
+            self.versions[record_id] = self.version(record_id) + 1
+
     def _handler(self):
         mock = self
 
@@ -199,6 +242,79 @@ class MockFolio:
                 tok = self.headers.get("x-okapi-token")
                 return tok in mock.valid_tokens and not mock.expire_tokens
 
+            def _text(self, code, text):
+                body = text.encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "text/plain")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def _user(self):
+                return mock.token_users.get(self.headers.get("x-okapi-token") or "", "")
+
+            def _by_id(self, path):
+                for prefix, key in BY_ID.items():
+                    if path.startswith(prefix) and path.count("/") == prefix.count("/"):
+                        return key, path[len(prefix):]
+                return None, None
+
+            def do_PUT(self):
+                u = urlparse(self.path)
+                length = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(length)
+                mock.requests.append(f"PUT {u.path}")
+                if not self._authed():
+                    return self._send(401, {"error": "unauthorized"})
+                if any(u.path.startswith(p) for p in mock.forbid):
+                    return self._text(403, "Access requires permission: inventory-storage.items.item.put")
+                key, rid = self._by_id(u.path)
+                if key is None:
+                    return self._send(404, {"error": "not found"})
+                body = json.loads(raw or b"null")
+                mock.writes.append({"method": "PUT", "path": u.path, "body": copy.deepcopy(body),
+                                    "user": self._user()})
+                if mock.fail_put:
+                    code = mock.fail_put.pop(0)
+                    return self._text(code, f"mock failure {code}")
+                if mock.before_put:
+                    mock.before_put(key, rid)
+                drop = mock.drop_put.pop(0) if mock.drop_put else None
+                with mock.lock:
+                    stored = mock.find(key, rid)
+                    if stored is None:
+                        return self._text(404, f"Not found: {rid}")
+                    if not isinstance(body, dict) or body.get("id") != rid:
+                        return self._text(400, "The record's id does not match the path")
+                    if body.get("hrid") != stored.get("hrid"):
+                        return self._text(400, "The HRID can not be changed")
+                    current = mock.version(rid)
+                    if body.get("_version") != current:
+                        return self._text(409, f"Cannot update record {rid} because it has been changed "
+                                               f"(optimistic locking): Stored _version is {current}, _version of "
+                                               f"request is {body.get('_version')}")
+                    if drop is False:
+                        self.close_connection = True
+                        return None
+                    new = {k: v for k, v in body.items() if k != "_version" and k not in COMPUTED}
+                    for k in COMPUTED:
+                        if k in stored:
+                            new[k] = copy.deepcopy(stored[k])
+                    new.setdefault("metadata", {})["updatedDate"] = "2026-12-02T10:00:00.000+00:00"
+                    stored.clear()
+                    stored.update(new)
+                    mock.versions[rid] = current + 1
+                if drop:
+                    self.close_connection = True
+                    return None
+                return self._send(204)
+
+            def do_DELETE(self):
+                path = urlparse(self.path).path
+                mock.requests.append(f"DELETE {path}")
+                mock.writes.append({"method": "DELETE", "path": path, "body": None, "user": self._user()})
+                return self._send(405, {"error": "not allowed"})
+
             def do_POST(self):
                 u = urlparse(self.path)
                 length = int(self.headers.get("Content-Length") or 0)
@@ -207,10 +323,12 @@ class MockFolio:
                 if u.path == "/authn/login-with-expiry":
                     if mock.fail_login:
                         return self._send(mock.fail_login.pop(0), {"error": "gateway busy"})
-                    if payload.get("password") != mock.password:
+                    user = (payload or {}).get("username") or ""
+                    if payload.get("password") != mock.passwords.get(user, mock.password):
                         return self._send(422, {"errors": [{"message": "bad password"}]})
                     tok = uuid.uuid4().hex
                     mock.valid_tokens.add(tok)
+                    mock.token_users[tok] = user
                     mock.expire_tokens = False
                     return self._send(201, {"accessTokenExpiration": "2099-01-01T00:00:00Z"},
                                       {"Set-Cookie": f"folioAccessToken={tok}; Path=/"})
@@ -236,6 +354,25 @@ class MockFolio:
                     return self._send(401, {"error": "unauthorized"})
                 if mock.fail_next:
                     return self._send(mock.fail_next.pop(0), {"error": "transient"})
+                if any(u.path.startswith(p) for p in mock.forbid):
+                    return self._text(403, "Access requires permission")
+                if u.path == "/users-keycloak/_self":
+                    if mock.self_status != 200:
+                        return self._send(mock.self_status, {"error": "refused"})
+                    out = {"user": {"id": U(990), "username": self._user(), "active": True,
+                                    "personal": {"lastName": "Writer", "email": "writer@example.org"}}}
+                    if mock.self_permissions is not None and q.get("expandPermissions") == "true":
+                        out["permissions"] = {"permissions": list(mock.self_permissions)}
+                    return self._send(200, out)
+                key, rid = self._by_id(u.path)
+                if key is not None:
+                    with mock.lock:
+                        rec = mock.find(key, rid)
+                        if rec is None:
+                            return self._text(404, f"Not found: {rid}")
+                        out = copy.deepcopy(rec)
+                        out["_version"] = mock.version(rid)
+                    return self._send(200, out)
                 if u.path == "/source-storage/source-records":
                     return self._send(200, {"sourceRecords": [], "totalRecords": len(mock.data["srs"])})
                 key = PATHS.get(u.path)
