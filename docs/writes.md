@@ -8,20 +8,20 @@ It's off until you turn it on, and the feeds never use it.
 
 ## Before the first job
 
-1. **A FOLIO account for writing.** Ask your FOLIO administrator for an account made only for this, with a role that holds just what your jobs need (below). It mustn't be the account your feeds read with: FOLIO-Exchange refuses that, so feeds never run with write permissions.
+1. **A FOLIO account for writing (recommended).** Ask your FOLIO administrator for an account made only for this, with a role that holds just what your jobs need (below). Then the account your feeds read with never needs write permissions. Without one, jobs write as the feeds' account, which then needs the permissions below too, and every preview, apply and undo says so.
 2. **Its password**, stored on this computer by you, as the Windows user who'll run the jobs:
 
    ```
    folio-exchange secret set folio-write
    ```
 
-   Or set `FOLIO_WRITE_PASSWORD` in the environment. The password never goes in a file.
+   Or set `FOLIO_WRITE_PASSWORD` in the environment. The password never goes in a file. Without an account of its own, the feeds' password is used, from wherever the feeds get it.
 3. **Turn writing on** in `site.yaml`:
 
    ```yaml
    writes:
      enabled: true
-     username: fx-writer          # the account made for writing
+     username: fx-writer          # the account made for writing; left out, the feeds' account writes
    ```
 
    The other settings, `max_per_second` (5) and `preview_valid_hours` (24), rarely need changing.
@@ -176,7 +176,7 @@ legacy:
 
 ## What it never does
 
-- Write while `writes.enabled` is false, or as the account your feeds use.
+- Write while `writes.enabled` is false, or as the account your feeds use without saying so.
 - Delete a record, create one, or create reference data.
 - Change a MARC field other than a local one (500 to 599, 900 to 998), or change MARC anywhere but through quickMARC.
 - Read or write user or patron data.

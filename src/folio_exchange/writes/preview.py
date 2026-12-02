@@ -58,10 +58,12 @@ class Preview:
     unknown_permissions: bool = False
     plan: dict = field(default_factory=dict)
     run: int | None = None
+    notice: str | None = None       # account.notice: the feeds' account writes
 
     def summary_lines(self) -> list[str]:
         c = self.counts
-        lines = [f"Preview of {self.job.name} ({self.job.title}): {len(self.records):,} rows in "
+        lines = [self.notice] if self.notice else []
+        lines += [f"Preview of {self.job.name} ({self.job.title}): {len(self.records):,} rows in "
                  f"{self.job.input_file.name}, {self.job.type.label} records matched by {self.job.match_key}.",
                  f"  Will change:      {c.get('change', 0):,}",
                  f"  Already done:     {c.get('done', 0):,}"]
@@ -187,7 +189,8 @@ def run_preview(site: Site, job: Job, client, *, now: datetime | None = None) ->
     for r in records:
         counts[r["outcome"]] = counts.get(r["outcome"], 0) + 1
     folder = run_folder(site, job, now)
-    pv = Preview(job, folder, now.isoformat(timespec="seconds"), records, counts, values, unknown)
+    pv = Preview(job, folder, now.isoformat(timespec="seconds"), records, counts, values, unknown,
+                 notice=account.notice(site))
     pv.plan = {
         "format": PLAN_FORMAT, "job": job.name, "title": job.title, "record_type": job.record_type,
         "match": {"key": job.match_key, "column": job.match_column}, "created": pv.created,

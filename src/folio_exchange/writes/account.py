@@ -1,8 +1,11 @@
 """The ``writes:`` settings, the write account's password, and the capability check.
 
-The write module signs in with its own FOLIO account, stored under the keyring service ``folio-exchange/folio-write``
-(account ``user@tenant``) or in ``FOLIO_WRITE_PASSWORD``. ``writes.username`` equal to ``folio.username`` is refused:
-the read account never writes.
+An account of its own for writing is recommended, not required (the maintainer's decision of 2 December 2026). With
+``writes.username`` set to a name other than ``folio.username``, the module signs in as that account, whose password
+is stored under the keyring service ``folio-exchange/folio-write`` (account ``user@tenant``) or in
+``FOLIO_WRITE_PASSWORD``; the feeds' password is never tried for it. With ``writes.username`` left out, or the same as
+``folio.username``, it signs in as the feeds' account with that account's own password, and says so each time
+(``notice``). The feeds' own client still refuses every write, whichever account it signs in with.
 """
 from __future__ import annotations
 
@@ -18,8 +21,8 @@ from .registry import SELF_PATH
 
 log = logging.getLogger(__name__)
 
-TURN_ON = ("Writing to FOLIO is off for this site. To turn it on, set writes.enabled: true in site.yaml, with "
-           "writes.username naming a FOLIO account made for writing.")
+TURN_ON = ("Writing to FOLIO is off for this site. To turn it on, set writes.enabled: true in site.yaml, and, as "
+           "recommended, writes.username naming a FOLIO account made for writing.")
 
 
 class WritesOff(FxError):
@@ -27,19 +30,42 @@ class WritesOff(FxError):
 
 
 class AccountProblem(FxError):
-    """The write account isn't set up: no username, the read account's, or no password."""
+    """The account that would write can't sign in: no password for it."""
+
+
+def separate(site: Site) -> bool:
+    """Whether writes.username names an account of its own (not the feeds' account, in any letters)."""
+    user = str(site.writes.get("username") or "").strip()
+    return bool(user) and user.lower() != str(site.folio.get("username") or "").strip().lower()
+
+
+def username(site: Site) -> str:
+    """The FOLIO account that writes: writes.username when it's an account of its own, else the feeds' account."""
+    return str(site.writes["username"]).strip() if separate(site) else str(site.folio.get("username") or "")
 
 
 def account(site: Site) -> str:
-    return credentials.folio_account(site.writes.get("username") or "", site.folio["tenant"])
+    return credentials.folio_account(username(site), site.folio["tenant"])
+
+
+def notice(site: Site) -> str | None:
+    """What's said each time the feeds' account writes; None when the write module has an account of its own."""
+    if separate(site):
+        return None
+    return (f"Writing as the feeds' account, {account(site)}. An account made only for writing is recommended "
+            "(writes.username), so the feeds' account never needs write permissions.")
 
 
 def password_source(site: Site) -> str:
+    if not separate(site):
+        return site.folio_password_source()
     return credentials.source(site.writes.get("secret"), credentials.FOLIO_WRITE_SERVICE, account(site),
                               env_first=credentials.FOLIO_WRITE_ENV)
 
 
 def _password(site: Site) -> str | None:
+    if not separate(site):
+        return site.folio_password()
     return credentials.resolve(site.writes.get("secret"), credentials.FOLIO_WRITE_SERVICE, account(site),
                                env_first=credentials.FOLIO_WRITE_ENV)
 
@@ -49,12 +75,13 @@ def problems(site: Site) -> list[str]:
     w = site.writes
     if not w.get("enabled"):
         return [TURN_ON]
-    user = str(w.get("username") or "").strip()
-    if not user:
-        return ["writes.username isn't set in site.yaml. Name the FOLIO account made for writing."]
-    if user.lower() == str(site.folio.get("username") or "").strip().lower():
-        return ["writes.username is the read account (folio.username). The write module needs a FOLIO account of "
-                "its own, so feeds never run with write permissions."]
+    if not separate(site):
+        if not username(site):
+            return ["Neither writes.username nor folio.username is set in site.yaml."]
+        if not _password(site):
+            return [f"No password found for the feeds' account {account(site)}, which writes while writes.username "
+                    "isn't set. `folio-exchange secret status` says where it's looked for."]
+        return []
     if not _password(site):
         how = ("Set the environment variable it names" if str(w.get("secret") or "").startswith("env:") else
                "Store it with `folio-exchange secret set folio-write`")
@@ -74,7 +101,7 @@ def client_for(site: Site) -> WriteClient:
     if found:
         raise AccountProblem(found[0])
     f = site.folio
-    return WriteClient(f["base_url"], f["tenant"], site.writes["username"], _password(site) or "",
+    return WriteClient(f["base_url"], f["tenant"], username(site), _password(site) or "",
                        timeout=f["timeout_seconds"], max_retries=f["max_retries"],
                        verify_tls=tls_verify(f, site.root))
 

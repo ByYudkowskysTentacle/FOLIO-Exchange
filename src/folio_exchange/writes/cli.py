@@ -56,7 +56,11 @@ def cmd_status(site: Site, _args) -> int:
         return 0
     print("Writing to FOLIO: on")
     print(f"Write account: {account.account(site)} (password: {account.password_source(site)})")
-    print(f"Read account:  {site.folio['username']}@{site.folio['tenant']} (feeds only; never writes)")
+    shared = account.notice(site)
+    if shared:
+        print(shared)
+    else:
+        print(f"Read account:  {site.folio['username']}@{site.folio['tenant']} (feeds only; never writes)")
     found = account.problems(site)
     for problem in found:
         print(f"PROBLEM: {problem}")
@@ -133,7 +137,8 @@ def cmd_apply(site: Site, args) -> int:
                 return 0
             n = min(len(todo), args.limit) if args.limit else len(todo)
             summary = (folder / "summary.txt").read_text(encoding="utf-8").splitlines()
-            lines = [*summary[:-2], "",
+            shared = account.notice(site)
+            lines = [*[s for s in summary[:-2] if s != shared], "", *([shared] if shared else []),
                      f"This changes {n:,} {job.type.label}{'' if n == 1 else 's'} in FOLIO ({site.folio['base_url']}, tenant "
                      f"{site.folio['tenant']}) as {account.account(site)}" +
                      (f", the next {n:,} of {len(todo):,} still to apply." if n < len(todo) else ".")]
@@ -165,7 +170,8 @@ def cmd_undo(site: Site, args) -> int:
                 print("\n".join(plan.lines()[:-1]))
                 print("Nothing to change back.")
                 return 0
-            lines = [*plan.lines(), "", f"This changes {n:,} record{'' if n == 1 else 's'} back in FOLIO ({site.folio['base_url']}, "
+            shared = account.notice(site)
+            lines = [*plan.lines(), "", *([shared] if shared else []), f"This changes {n:,} record{'' if n == 1 else 's'} back in FOLIO ({site.folio['base_url']}, "
                                         f"tenant {site.folio['tenant']}) as {account.account(site)}."]
             if not confirm_by_name(run["job"], lines):
                 return 1

@@ -235,6 +235,26 @@ def test_errors_stop_at_max_errors(pilot, folio, typed, capsys):
     assert len(puts(folio)) == 2 and last_run(pilot)["outcome"] == "stopped"
 
 
+def test_the_feeds_account_writes_and_says_so_each_time(pilot, folio, typed, capsys):
+    """Without writes.username the feeds' account writes (an account of its own is recommended, not required),
+    and every preview, apply and undo says so; the run names it."""
+    turn_on(pilot, username=None)
+    notice = "Writing as the feeds' account, fx_reader@diku."
+    assert write(pilot, "preview", JOB) == 0
+    assert capsys.readouterr().out.startswith(notice)
+    assert write(pilot, "apply", JOB) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert sum(line.startswith(notice) for line in out) == 1
+    i = next(i for i, line in enumerate(out) if line.startswith(notice))
+    assert out[i + 1].startswith("This changes 3 items in FOLIO") and "as fx_reader@diku" in out[i + 1]
+    assert {w["user"] for w in puts(folio)} == {"fx_reader"}
+    assert last_run(pilot)["write_account"] == "fx_reader@diku"
+    assert write(pilot, "undo", "2") == 0
+    out = capsys.readouterr().out.splitlines()
+    i = next(i for i, line in enumerate(out) if line.startswith(notice))
+    assert out[i + 1].startswith("This changes 3 records back")
+
+
 def test_a_finished_run_with_a_failure_isnt_reported_as_limited(pilot, folio, typed, capsys):
     """Regression: a record that failed was counted as left, so the run read "applied the first N (--limit)"."""
     write(pilot, "preview", JOB)

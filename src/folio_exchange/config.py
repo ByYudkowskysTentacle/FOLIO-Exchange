@@ -42,7 +42,8 @@ SITE_DEFAULTS: dict[str, Any] = {
     "runs": {"keep_local_runs": 5, "history_months": 12, "max_attempts_per_slot": 6, "timezone": None},
     "alerts": {"on": "failure", "webhook": None, "webhook_format": "slack", "email": None, "heartbeat": None},
     "recipe_sources": [],
-    # The write module (folio_exchange.writes): off until enabled, with its own FOLIO account. Feeds never use it.
+    # The write module (folio_exchange.writes): off until enabled; an account of its own is recommended. Feeds never
+    # use it.
     "writes": {"enabled": False, "username": None, "secret": "keyring", "max_per_second": 5,
                "preview_valid_hours": 24},
 }

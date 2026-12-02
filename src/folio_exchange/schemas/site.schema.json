@@ -278,7 +278,7 @@
     "writes": {
       "type": "object",
       "additionalProperties": false,
-      "description": "The write module: off until enabled, with its own FOLIO account (never the read account). Feeds never use it.",
+      "description": "The write module: off until enabled. An account of its own for writing is recommended; without one, the feeds' account writes. Feeds never use it.",
       "properties": {
         "enabled": {
           "type": "boolean",
@@ -289,7 +289,7 @@
             "string",
             "null"
           ],
-          "description": "The FOLIO account the write module signs in with; must differ from folio.username"
+          "description": "The FOLIO account the write module signs in with (recommended). Left out, or the same as folio.username, the feeds' account writes, and every write command says so."
         },
         "secret": {
           "type": "string",

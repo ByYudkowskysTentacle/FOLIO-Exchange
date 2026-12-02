@@ -266,17 +266,31 @@ def test_bad_writes_settings_are_refused(site, writes, words):
         load_site(site)
 
 
-def test_the_read_account_never_writes(wsite):
-    turn_on(wsite, username="FX_Reader")                     # folio.username, in other letters
+@pytest.mark.parametrize("username", [None, "FX_Reader"])   # left out, or folio.username in other letters
+def test_the_feeds_account_writes_when_there_is_no_account_of_its_own(wsite, monkeypatch, username):
+    """The maintainer's decision (2 Dec 2026): a separate write account is recommended, not required."""
+    turn_on(wsite, username=username)
+    monkeypatch.delenv("FOLIO_WRITE_PASSWORD")
     s = load_site(wsite)
-    assert "is the read account" in account.problems(s)[0]
-    with pytest.raises(account.AccountProblem, match="is the read account"):
-        account.client_for(s)
+    assert account.problems(s) == [] and not account.separate(s)
+    assert account.account(s) == "fx_reader@diku"
+    assert account.password_source(s) == s.folio_password_source()
+    assert "Writing as the feeds' account, fx_reader@diku" in account.notice(s)
+    c = account.client_for(s)
+    assert isinstance(c, WriteClient) and c.username == "fx_reader"
+    monkeypatch.delenv("FOLIO_PASSWORD")
+    assert "No password found for the feeds' account fx_reader@diku" in account.problems(load_site(wsite))[0]
 
 
-def test_the_write_account_needs_a_username_and_its_own_password(wsite, monkeypatch):
+def test_the_feeds_client_still_refuses_writes_with_the_same_account(wsite):
     turn_on(wsite, username=None)
-    assert "writes.username isn't set" in account.problems(load_site(wsite))[0]
+    s = load_site(wsite)
+    reader = FolioClient(s.folio["base_url"], "diku", "fx_reader", "x")
+    with pytest.raises(FolioError, match="Refused PUT"):
+        reader.request("PUT", "/item-storage/items/00000000-0000-0000-0000-000000000015", json={})
+
+
+def test_a_separate_write_account_never_reads_the_feeds_password(wsite, monkeypatch):
     turn_on(wsite)
     monkeypatch.delenv("FOLIO_WRITE_PASSWORD")
     found = account.problems(load_site(wsite))
@@ -336,9 +350,11 @@ def test_write_status_names_the_account_and_where_its_password_is(wsite, capsys)
     out = capsys.readouterr().out
     assert "Writing to FOLIO: on" in out and "fx-writer@diku (password: environment (FOLIO_WRITE_PASSWORD))" in out
     assert WRITE_PASSWORD not in out
-    turn_on(wsite, username="fx_reader")
-    assert main(["-s", str(wsite), "write", "status"]) == 1
-    assert "PROBLEM: writes.username is the read account" in capsys.readouterr().out
+    turn_on(wsite, username=None)
+    assert main(["-s", str(wsite), "write", "status"]) == 0
+    out = capsys.readouterr().out
+    assert "Write account: fx_reader@diku (password: environment (FOLIO_PASSWORD))" in out
+    assert "Writing as the feeds' account, fx_reader@diku" in out and "Read account:" not in out
 
 
 def test_write_help_and_mistakes(site, capsys):
