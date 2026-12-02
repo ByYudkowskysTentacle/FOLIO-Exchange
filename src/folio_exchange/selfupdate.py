@@ -403,7 +403,7 @@ def _same(a: Path, b: Path) -> bool:
 
 def copy_sites(sites: Iterable[Path], dest: Path, *, version: str = __version__,
                required: Iterable[Path] | None = None) -> dict:
-    """Copy each site's settings, feeds, own recipes and history into ``dest``. Not the cache, run folders,
+    """Copy each site's settings, feeds, own recipes, history and write log into ``dest``. Not the cache, run folders,
     logs or ``keys``. A folder with no site.yaml is skipped. Raises ``Stopped`` for a site that can't be
     copied, and for one that can't be reached when it's in ``required`` (None: every site): the asking window's
     and the ones the tray watches. One that's only on the list of recent sites (a USB stick or an old share,
@@ -442,6 +442,9 @@ def copy_sites(sites: Iterable[Path], dest: Path, *, version: str = __version__,
                 shutil.copytree(recipes, target / "recipes", ignore=_NEVER)
             if history.is_file():
                 _backup(history, target / "history.sqlite")
+            writes = history.with_name("writes.sqlite")     # the write module's log: undo depends on it
+            if writes.is_file():
+                _backup(writes, target / "writes.sqlite")
             (target / "site.json").write_text(json.dumps({
                 "folder": str(root), "version": version,
                 "copied": datetime.now(timezone.utc).isoformat(timespec="seconds")}, indent=1), encoding="utf-8")

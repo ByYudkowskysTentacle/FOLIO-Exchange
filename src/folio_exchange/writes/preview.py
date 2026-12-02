@@ -21,6 +21,7 @@ from ..config import Site
 from . import account, ops, refdata, registry
 from .inputs import Row, Values, norm_key, read_values
 from .job import Job
+from .log import WriteLog, site_audit
 from .refdata import Refs
 
 log = logging.getLogger(__name__)
@@ -32,6 +33,9 @@ OUTCOMES = {
     "many": "more than one match", "refused": "refused", "bad_id": "not a record ID",
 }
 UNMATCHED = ("not_found", "no_match", "many", "bad_id")
+# How each outcome is logged: a change is planned, the rest are logged as found.
+LOGGED = {"change": "planned", "done": "unchanged", "not_found": "skipped", "no_match": "skipped", "many": "skipped",
+          "refused": "skipped", "bad_id": "skipped"}
 BATCH = 50
 
 
@@ -53,6 +57,7 @@ class Preview:
     values: Values
     unknown_permissions: bool = False
     plan: dict = field(default_factory=dict)
+    run: int | None = None
 
     def summary_lines(self) -> list[str]:
         c = self.counts
@@ -69,7 +74,7 @@ class Preview:
         if self.unknown_permissions:
             lines.append("FOLIO didn't say which permissions the write account has, so a missing one will stop the "
                          "run at its first refusal.")
-        lines.append(f"Nothing was changed in FOLIO. The preview is in {self.folder}")
+        lines.append(f"Nothing was changed in FOLIO. The preview (run {self.run}) is in {self.folder}")
         if c.get("change"):
             lines.append(f"To apply it: folio-exchange write apply {self.job.name}")
         return lines
@@ -185,7 +190,19 @@ def run_preview(site: Site, job: Job, client, *, now: datetime | None = None) ->
         "write_account": account.account(site), "touched": ops.touched_fields(job),
         "counts": counts, "records": records,
     }
+    with WriteLog(site.writes_path) as wl:
+        run = wl.start(job.name, "preview", account=account.account(site), folio=site.folio["base_url"],
+                       tenant=site.folio["tenant"], job_digest=job.digest, values_digest=values.digest,
+                       folder=str(folder))
+        for r in records:
+            wl.add(run, job.record_type, r["id"], LOGGED[r["outcome"]], line=r["line"], key=r["key"],
+                   operations=r["steps"] or None, before=r["before"], after=r["after"], version_before=r["version"],
+                   message=r["why"] or None, commit=False)
+        wl.finish(run, "finished", counts)
+    pv.plan["run"] = pv.run = run
     write_files(pv)
+    site_audit(site.history_path, "write preview", {"job": job.name, "run": run, "folder": folder.name,
+                                                    "counts": counts})
     return pv
 
 
