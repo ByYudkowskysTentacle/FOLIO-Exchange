@@ -39,7 +39,7 @@ Feeds only read from FOLIO. One separate part, the write module, changes records
 **How it's held to that**
 
 - It's off until an admin turns it on for a site (`writes.enabled`).
-- It signs in with its own FOLIO account, which should hold only the capabilities its jobs need, and its password has its own keyring entry. The feeds' account is refused.
+- It should sign in with a FOLIO account of its own, which holds only the capabilities its jobs need and has its own keyring entry. That's recommended, not required: when it uses the feeds' account, every preview and confirmation says so.
 - It has its own client and its own list of allowed calls, with no delete. The feeds' client still refuses every write, and recipes, feeds, the runner and the scheduler can't load the write module.
 - A write job is data, like a recipe: no code, and it can't name a path, only a record type and a field from a fixed list.
 - A run is a preview first, which changes nothing. Applying is a separate step that applies exactly that preview, after a typed confirmation, and refuses when the job, its values file or the FOLIO address changed since.
@@ -54,13 +54,13 @@ Feeds only read from FOLIO. One separate part, the write module, changes records
 | A feed, a recipe or a scheduled run is made to write | A separate package, client and allowlist; the read guard is unchanged; tests check that nothing else loads the write module |
 | A wrong or altered job or values file changes records nobody meant to | The preview shows every change; apply is bound to that preview by digests; a cap on records; undo |
 | A run overwrites an edit staff made in the meantime | FOLIO's version check on every save; a changed record is skipped and reported |
-| The write account is stolen, or holds too much | Its own account with only the capabilities the jobs need, named before a run; the password only in the keyring or the environment; the feeds' account never holds a write capability |
+| The write account is stolen, or holds too much | The capabilities a job needs are named before a run, so the account can hold only those; the password is only in the keyring or the environment. With the recommended separate account, the feeds' account never holds a write capability |
 | A run goes wrong partway | Stop limits; the change log; a rerun carries on where it stopped; undo |
 | Patron data is read or changed | Patron and user paths are refused before any request is sent, and a job can't name them |
 | A job file from somewhere else runs code or reaches another path | Jobs are checked against a schema and hold no code; an ID in a path must be a UUID |
 | A run is applied unattended | Apply asks for a typed confirmation and has no flag to skip it |
 
-It doesn't guard against a values file that's wrong but looks right to the person who approves it, or against someone who can sign in to Windows as the operator: that person can already run every feed.
+It doesn't guard against a values file that's wrong but looks right to the person who approves it, or against someone who can sign in to Windows as the operator: that person can already run every feed. A library that lets the feeds' account write gives up one layer: that account's password then opens write access to anything else that learns it, though feeds themselves still can't write.
 
 ## Testing safely
 

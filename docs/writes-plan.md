@@ -1,6 +1,6 @@
 # Write module plan
 
-_The plan for a separate, clearly marked part of FOLIO-Exchange that writes into a library's FOLIO. Written on 2 December 2026 after the maintainer's brief and four decisions of that day. Nothing here is built yet. Phase W0 changes the spec and the rules; R1 and W1 to W6 are the first build series, reviewed together when W6 is done; W7 and W8 follow. Where this plan and [design.md](design.md) disagree once code exists, design.md is right and this file is history._
+_The plan for a separate, clearly marked part of FOLIO-Exchange that writes into a library's FOLIO. Written on 2 December 2026 after the maintainer's brief and five decisions of that day. Nothing here is built yet. Phase W0 changes the spec and the rules; R1 and W1 to W6 are the first build series, reviewed together when W6 is done; W7 and W8 follow. Where this plan and [design.md](design.md) disagree once code exists, design.md is right and this file is history._
 
 ## Why
 
@@ -24,7 +24,7 @@ The write module does what they can't:
 | --- | --- |
 | Who approves a run | One person, in two steps: preview, then apply that exact preview after typing a confirmation. Both steps go in the audit log with the Windows user. A second approver is needed only for jobs that touch patron data, which this plan doesn't build. |
 | How it's switched on | Always installed, and off until a plain toggle is turned on: `writes.enabled` in `site.yaml`, later a switch in the app. Beside the toggle, the text recommends a FOLIO account made for writing. |
-| The write account | Its own username and its own keyring entry, never the read account's. `writes.username` equal to `folio.username` is refused. (The brief says "never use the read service account"; the toggle answer says "a recommendation". This plan takes the stricter reading until the maintainer says otherwise.) |
+| The write account | An account of its own is recommended, not required. With `writes.username` set, the module signs in as that account, with its own keyring entry. Without it, the module signs in as the feeds' account and says so at every preview and confirmation. |
 | First scope | Items, holdings and instances, including instances and holdings whose source is MARC, through quickMARC. |
 | Roadmap | "Write module" becomes a roadmap phase of its own, started now. "Inbound loads" (student-system and e-book loads on a schedule) stays behind the three-libraries gate and builds on this module. |
 
@@ -80,15 +80,17 @@ In `site.yaml`:
 ```yaml
 writes:
   enabled: false            # the toggle
-  username: fx-writer       # must differ from folio.username
+  username: fx-writer       # recommended; left out, the feeds' account writes
   secret: keyring           # or env
   max_per_second: 5
   preview_valid_hours: 24
 ```
 
 - With `enabled: false`, every `write` command stops with one sentence saying how to turn it on. `write log` still works, so past runs stay readable.
-- The password is in the keyring under service `folio-exchange/folio-write`, account `user@tenant`, or in `FOLIO_WRITE_PASSWORD`. `folio-exchange secret set folio-write` stores it; the operator runs that themselves. `password` and the like stay refused in files.
-- Every `write` command signs in with the write account, preview included, so preview also proves the account can read what it's about to change.
+- **A separate account (recommended).** With `writes.username` set to a name other than `folio.username`, the module signs in as that account. Its password is in the keyring under service `folio-exchange/folio-write`, account `user@tenant`, or in `FOLIO_WRITE_PASSWORD`. `folio-exchange secret set folio-write` stores it; the operator runs that themselves. The feeds' account then never holds a write capability.
+- **The feeds' account.** With `writes.username` left out, or the same as `folio.username`, the module signs in as the feeds' account, with that account's own password source. It isn't refused, but it's said plainly each time: in `write status`, at the top of a preview's summary, and before the typed confirmation of an apply or an undo. The feeds' own client still refuses every write, whichever account it signs in with.
+- `password` and the like stay refused in files.
+- Every `write` command signs in with the account that will write, preview included, so preview also proves the account can read what it's about to change. The run record and the audit line name that account.
 - **Least privilege.** The docs name the exact capabilities a job needs, from `permissions_for(job)`. For the pilot: view and edit on item storage, and view on item note types.
 - **The capability check** runs before preview and before apply. It asks FOLIO what the write account may do and stops, naming what's missing, before any record is read. If FOLIO won't say (the field isn't there, or the call is refused), the run goes on, and the first 403 stops it and names the permission.
 
@@ -218,7 +220,7 @@ Its default records stay as they are wherever the builders read them, so byte pa
 
 ### Tests
 
-Every phase's tests run offline. They cover: a path not on the list, a patron path and a DELETE refused; the read guard still refusing writes; the isolation checks above; the toggle off; the same username refused; a stale `_version`; a record changed since the preview; a run that fails partway and resumes; the stop limits; a second run that changes nothing; undo, and undo after a person's edit; the capability check; a job with an unknown key, an unsettable field or a missing note type; and no secret in any log or output.
+Every phase's tests run offline. They cover: a path not on the list, a patron path and a DELETE refused; the read guard still refusing writes; the isolation checks above; the toggle off; a separate account that never reads the feeds' password; the feeds' account writing, with its notice; a stale `_version`; a record changed since the preview; a run that fails partway and resumes; the stop limits; a second run that changes nothing; undo, and undo after a person's edit; the capability check; a job with an unknown key, an unsettable field or a missing note type; and no secret in any log or output.
 
 ## Phases
 
@@ -248,8 +250,8 @@ From the operator, before it runs:
 
 1. The values file: its columns, how its dates are written, and where the dates came from.
 2. The two item note types, made in FOLIO Settings.
-3. A role with the capabilities the job names, and an account that holds only that role.
-4. The account's password, stored by the operator with `folio-exchange secret set folio-write`.
+3. A role with the capabilities the job names, and, as recommended, an account that holds only that role.
+4. That account's password, stored by the operator with `folio-exchange secret set folio-write`.
 
 Then: preview, read the preview, apply with `--limit 10`, check those ten in FOLIO, apply the rest, and keep the run's ID for undo.
 
@@ -263,7 +265,6 @@ legacy:
 
 ## Open questions
 
-1. **Is the separate write account required, or only recommended?** This plan requires it.
-2. **A trial against FOLIO's public Eureka snapshot** would be the first real write. It needs the maintainer's go-ahead, since no test writes to a real tenant.
-3. **`--yes` for apply.** Left out so that no script can apply a run unattended. A scheduled inbound load will need an answer.
-4. **How long a preview stays valid.** 24 hours here.
+1. **A trial against FOLIO's public Eureka snapshot** would be the first real write. It needs the maintainer's go-ahead, since no test writes to a real tenant.
+2. **`--yes` for apply.** Left out so that no script can apply a run unattended. A scheduled inbound load will need an answer.
+3. **How long a preview stays valid.** 24 hours here.

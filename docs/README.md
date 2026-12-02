@@ -67,7 +67,7 @@
 - **Preview, apply** – a write run's two steps. Preview works out every change and saves it without touching FOLIO; apply makes exactly those changes after a typed confirmation.
 - **Change log** – the write module's record of every change it made, with the value before and after. It's kept in the site's `data/writes.sqlite`.
 - **Undo** – reversing one write run's own changes from the change log. Edits staff made since are left alone.
-- **Write account** – the FOLIO account the write module signs in with, apart from the read-only account feeds use.
+- **Write account** – the FOLIO account the write module signs in with. One of its own is recommended, apart from the read-only account feeds use.
 - **Version check (`_version`)** – FOLIO's optimistic locking: a save must carry the record's current version number, so it can't overwrite a change someone else made in between.
 - **quickMARC** – FOLIO's MARC editor and its API. Records whose source is MARC change through it, not through the inventory record.
 - **Bulk Edit, Data Import** – FOLIO's own tools for changing many records and for loading files. The write module covers what they don't: a different value on each record, with a preview and undo.
