@@ -47,10 +47,12 @@ FILTER_FLAGS = ("include_suppressed_instances", "include_suppressed_items", "inc
                 "include_items_without_barcode", "bibs_without_items")
 NOTE_TYPE_KEYS = setupops.NOTE_TYPE_KEYS
 LEGACY_KEYS = setupops.LEGACY_KEYS                      # the note types, then their date format
+CREATED_ALSO = "created_date_also"                      # the forms' second note type for the date added
 LEGACY_HELP = {
     "circ_count_note_type": "The item note type holding each item's loan count from the old system. It's added to "
                             "FOLIO's own count.",
     "created_date_note_type": "The item note type holding the date each item was added in the old system.",
+    CREATED_ALSO: "Another note type to read for the date added, when an item has no date in the first one.",
     "last_circ_date_note_type": "The item note type holding each item's last loan date in the old system.",
     "date_format": "Leave it empty for dates like 1998-03-15 or 3/15/1998. For notes like “Migrated 2020-07-07”, "
                    "enter Migrated %Y-%m-%d.",
@@ -74,6 +76,7 @@ SETTING_NAMES = {
     "min_item_ratio": "Block a delivery if the item count falls below",
     "circ_count_note_type": "Loan count from the old system",
     "created_date_note_type": "Date added in the old system",
+    CREATED_ALSO: "Or, when that has none",
     "last_circ_date_note_type": "Last loan date in the old system",
     "date_format": "Date format",
 }
@@ -268,6 +271,19 @@ def readable(v: Any) -> str:
     if isinstance(v, dict):
         return "; ".join(f"{setting_name(k)}: {readable(x)}" for k, x in v.items()) if v else "none"
     return str(v)
+
+
+def note_type_names(value: Any) -> list[str]:
+    """A legacy note type setting as a list of names: one name, a list read in order, or none."""
+    if isinstance(value, list):
+        return [str(v) for v in value if v]
+    return [str(value)] if value else []
+
+
+def note_types_text(value: Any) -> str:
+    """A legacy setting's value in words: a note type, several read in order ("A, then B"), or none."""
+    names = note_type_names(value)
+    return ", then ".join(names) if names else "none"
 
 
 def setting_lines(values: dict) -> list[str]:
@@ -563,7 +579,7 @@ def settings_changes(base: dict, form: dict) -> tuple[dict, list[tuple[str, str,
         a, b = base["legacy"].get(k) or None, form["legacy"].get(k) or None
         if a != b:
             legacy[k] = b
-            changes.append((setting_name(k), a or "none", b or "none"))
+            changes.append((setting_name(k), note_types_text(a), note_types_text(b)))
     if legacy:
         values["legacy"] = legacy
     return values, changes

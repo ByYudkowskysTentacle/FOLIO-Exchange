@@ -115,6 +115,12 @@ class Ref:
                 return i
         raise ValueError(f"Item note type {name!r} not found in FOLIO (check the legacy: settings)")
 
+    def note_type_ids(self, names: str | list[str] | None) -> tuple[str, ...]:
+        """The ids of one note type's name or a list of names, in the order given; () for none."""
+        if not names:
+            return ()
+        return tuple(i for i in (self.note_type_id(n) for n in ([names] if isinstance(names, str) else names)) if i)
+
 
 def _name(table: dict, id_: str | None, attr: str = "name") -> str:
     return (table.get(id_) or {}).get(attr, "") if id_ else ""
@@ -165,25 +171,29 @@ class RowBuilder:
         # Legacy values are usually plain dates in local time, e.g. "1998-03-15".
         self.local_tz = ZoneInfo(options.get("timezone") or "UTC")
         leg = legacy or {}
-        self.legacy_created = ref.note_type_id(leg.get("created_date_note_type"))
-        self.legacy_count = ref.note_type_id(leg.get("circ_count_note_type"))
-        self.legacy_last = ref.note_type_id(leg.get("last_circ_date_note_type"))
+        self.legacy_created = ref.note_type_ids(leg.get("created_date_note_type"))
+        self.legacy_count = ref.note_type_ids(leg.get("circ_count_note_type"))
+        self.legacy_last = ref.note_type_ids(leg.get("last_circ_date_note_type"))
         self.date_format = leg.get("date_format") or None
         self.now = now_utc()
         # Notes present but unusable, per setting: {"count": n, "examples": [item HRIDs]}.
         self.unparsed: dict[str, dict] = {}
 
-    def _legacy(self, key: str, type_id: str | None, item: dict, read: Callable[[str], Any]) -> Any:
-        text = _note(item, type_id)
-        if text is None:
+    def _legacy(self, key: str, type_ids: tuple[str, ...], item: dict, read: Callable[[str], Any]) -> Any:
+        """The first of the item's notes of these types, in order, that reads; each type's first note counts.
+        Counted as unparsed only when the item has such notes and none of them reads."""
+        texts = [t for t in (_note(item, i) for i in type_ids) if t is not None]
+        if not texts:
             return None
-        value = read(text)
-        if value is None:
-            entry = self.unparsed.setdefault(key, {"count": 0, "examples": []})
-            entry["count"] += 1
-            if len(entry["examples"]) < 5:
-                entry["examples"].append(str(item.get("hrid") or item.get("id")))
-        return value
+        for text in texts:
+            value = read(text)
+            if value is not None:
+                return value
+        entry = self.unparsed.setdefault(key, {"count": 0, "examples": []})
+        entry["count"] += 1
+        if len(entry["examples"]) < 5:
+            entry["examples"].append(str(item.get("hrid") or item.get("id")))
+        return None
 
     def _date(self, text: str) -> str | None:
         return legacy_date(text, self.local_tz, self.date_format, self.now)

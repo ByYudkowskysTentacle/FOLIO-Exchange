@@ -510,7 +510,8 @@ class FeedWizard(Page):
     def _show_summary(self) -> None:
         W, r = self.W, self.W["recipe"]
         default = model.recipe_lists(r.get("selection"))
-        legacy = [f"{model.setting_name(k)}: {W['legacy'][k]}" for k in model.LEGACY_KEYS if W["legacy"].get(k)]
+        legacy = [f"{model.setting_name(k)}: {model.note_types_text(W['legacy'][k])}" for k in model.LEGACY_KEYS
+                  if W["legacy"].get(k)]
         perm = W.get("perm") or {}
         result = perm.get("result")
         self.summary.show_rows([
