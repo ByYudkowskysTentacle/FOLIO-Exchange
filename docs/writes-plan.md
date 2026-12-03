@@ -199,12 +199,15 @@ Preview, apply and undo each add a line to the site's audit log.
 - **PATCH** exists only from Trillium (R1 2026) and isn't used.
 - **Capabilities** on Eureka: `inventory-storage.items.item.put` is the capability `inventory-storage_items_item.edit`, and so on (get → view, put → edit).
 
-**Not yet verified**, to settle from FOLIO's module source and API docs before the code relies on them:
+**Settled during the build**, from FOLIO's module source ([notes.md](notes.md) has the facts): the field of `GET /users-keycloak/_self` that lists the account's permissions, quickMARC's read and update flow with its version check, and the MARC-controlled fields on a holdings record whose source is MARC. The code doesn't depend on the 409's text.
 
-- which field of `GET /users-keycloak/_self` lists the account's permissions (W2);
-- quickMARC's read and update flow, its own version check, and how it reports a refused field (W6);
-- which fields are MARC-controlled on a holdings record whose source is MARC (W5);
-- the exact text of the 409 (the code must not depend on it).
+**Not yet verified** against a real FOLIO (coded the cautious way, and the mock matches):
+
+- whether `PUT /inventory/instances/{id}` takes the GET body back whole, read-only fields included;
+- whether quickMARC v8 accepts `relatedRecordVersion`, which isn't in its schema (both versions are sent), and whether a left-out `sourceVersion` is a 409 there;
+- whether quickMARC takes the view-only keys inside `fields` sent back as read;
+- quickMARC's own rules for a MARC holdings record (004 and 852), which the mock doesn't model;
+- the Eureka capability names shown beside a missing permission, which follow the naming pattern.
 
 ### The mock FOLIO
 
@@ -225,6 +228,8 @@ Every phase's tests run offline. They cover: a path not on the list, a patron pa
 ## Phases
 
 One commit series per phase, tests and lint green at each.
+
+R1 and W1 to W6 were built on 2 December 2026 and are waiting for the maintainer's review. Where the build departs from this plan, [design.md](design.md) is the contract for what was built and the decision rows in [notes.md](notes.md) say why.
 
 | Phase | Holds | Done when |
 | --- | --- | --- |
@@ -268,3 +273,5 @@ legacy:
 1. **A trial against FOLIO's public Eureka snapshot** would be the first real write. It needs the maintainer's go-ahead, since no test writes to a real tenant.
 2. **`--yes` for apply.** Left out so that no script can apply a run unattended. A scheduled inbound load will need an answer.
 3. **How long a preview stays valid.** 24 hours here.
+4. **The tags `marc_field` may change.** 500 to 599 and 900 to 998 as built. Widen it, or keep it?
+5. **Holdings records whose source is MARC.** The build refuses four fields FOLIO itself would accept (`acquisitionMethod`, `receiptStatus`, `retentionPolicy`, `digitizationPolicy`), since a MARC save would undo them. Keep that?

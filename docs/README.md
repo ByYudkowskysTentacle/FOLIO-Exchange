@@ -5,6 +5,7 @@
 - [Windows installer](../installer/README.md) – install FOLIO-Exchange on a library PC, update it or remove it.
 - [Dry-run guide](dry-run.md) – try FOLIO-Exchange against your own FOLIO tenant without sending anything to a vendor, then go on to the first real delivery and to updates.
 - [collectionHQ setup guide](https://github.com/ByYudkowskysTentacle/cHQ-FOLIO-Exchange-Recipe/blob/main/docs/setup.md) and [file layout](https://github.com/ByYudkowskysTentacle/cHQ-FOLIO-Exchange-Recipe/blob/main/docs/layout.md) – every step to a live collectionHQ Academic feed, and what its files hold. They live in cHQ FOLIO Exchange Recipe, the home of that recipe.
+- [Changing FOLIO records with a write job](writes.md) – the operator guide to the write module: turning it on, writing a job and its values file, reading a preview, applying it and undoing a run.
 
 ## For vendors and recipe authors
 
@@ -65,6 +66,7 @@
 - **Write job** – one set of changes, as a YAML file: the record type, the key that matches each record, the operations and the values file. Like a recipe, it holds no code.
 - **Values file** – the CSV a write job reads, with one row per record: the match key and the values to set.
 - **Preview, apply** – a write run's two steps. Preview works out every change and saves it without touching FOLIO; apply makes exactly those changes after a typed confirmation.
+- **Write run** – one preview, apply or undo of a write job. Each has its own folder under the site's `write-runs/` and its own entry in the change log.
 - **Change log** – the write module's record of every change it made, with the value before and after. It's kept in the site's `data/writes.sqlite`.
 - **Undo** – reversing one write run's own changes from the change log. Edits staff made since are left alone.
 - **Write account** – the FOLIO account the write module signs in with. One of its own is recommended, apart from the read-only account feeds use.
