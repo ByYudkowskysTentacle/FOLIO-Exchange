@@ -18,7 +18,7 @@ const $ = (id) => document.getElementById(id);
 
 // ---- pure helpers: begin (no page access; tests run this block with Node)
 const FEED_NAME = /^[a-z0-9][a-z0-9-]*$/;
-const RESERVED_NAMES = ["folio", "smtp", "webhook", "all"];
+const RESERVED_NAMES = ["folio", "folio-write", "smtp", "webhook", "heartbeat", "all"];
 const SCHEDULES = [["Sun 03:30", "Weekly, on Sunday at 03:30"], ["daily 03:30", "Daily at 03:30"],
                    ["monthly 1 03:30", "Monthly, on the 1st at 03:30"], ["manual", "Only when run by hand"]];
 const FILTER_LISTS = ["exclude_location_codes", "exclude_item_statuses", "include_location_codes"];
@@ -38,9 +38,31 @@ const SETTING_NAMES = {
   min_item_ratio: "Block a delivery if the item count falls below",
   circ_count_note_type: "Loan count from the old system",
   created_date_note_type: "Date added in the old system",
+  created_date_also: "Or, when that has none",
   last_circ_date_note_type: "Last loan date in the old system",
   date_format: "Date format",
 };
+
+// A legacy note type setting as a list of names (one name, or several read in order), and in words.
+function noteTypeNames(v) {
+  if (Array.isArray(v)) return v.filter((x) => x);
+  return v ? [v] : [];
+}
+
+function noteTypesText(v) {
+  const names = noteTypeNames(v);
+  return names.length ? names.join(", then ") : "none";
+}
+
+// The note types for the date added, from a form's two pickers and any more the file lists: one name, a list, or null.
+function noteTypeList(names) {
+  const out = [];
+  for (const n of names) {
+    const t = (n || "").trim();
+    if (t && !out.some((x) => x.toLowerCase() === t.toLowerCase())) out.push(t);
+  }
+  return out.length > 1 ? out : out[0] || null;
+}
 
 // A feed name that is free: the recipe's own (chq), else chq-2, chq-3 and so on.
 function freeName(base, taken) {
@@ -168,9 +190,9 @@ function settingsChanges(base, form) {
   for (const k of LEGACY_KEYS) {
     const a = base.legacy[k] || null;
     const b = form.legacy[k] || null;
-    if (a !== b) {
+    if (JSON.stringify(a) !== JSON.stringify(b)) {
       legacy[k] = b;
-      note(k, a || "none", b || "none");
+      note(k, noteTypesText(a), noteTypesText(b));
     }
   }
   if (Object.keys(legacy).length) values.legacy = legacy;
@@ -561,14 +583,20 @@ const LEGACY_HELP = {
   circ_count_note_type: "The item note type holding each item's loan count from the old system. It is added to FOLIO's own count.",
   created_date_note_type: "The item note type holding the date each item was added in the old system.",
   last_circ_date_note_type: "The item note type holding each item's last loan date in the old system.",
+  created_date_also: "Another note type to read for the date added, when an item has no date in the first one.",
   date_format: "Leave it empty for dates like 1998-03-15 or 3/15/1998. For notes like “Migrated 2020-07-07”, enter Migrated %Y-%m-%d.",
 };
 
 function legacyFields(prefix, legacy, types) {
   const inputs = {};
-  const rows = NOTE_TYPE_KEYS.map((k) => {
+  const created = noteTypeNames((legacy || {}).created_date_note_type);
+  const extra = created.slice(2);                       // more note types for the date added, from the file: kept
+  const keys = [...NOTE_TYPE_KEYS];
+  keys.splice(keys.indexOf("created_date_note_type") + 1, 0, "created_date_also");
+  const rows = keys.map((k) => {
     const id = `${prefix}-${k.replace(/_/g, "-")}`;
-    const current = (legacy || {})[k] || "";
+    const current = k === "created_date_note_type" ? created[0] || "" : k === "created_date_also" ? created[1] || ""
+      : (legacy || {})[k] || "";
     let input;
     if (types) {
       const list = [...types];
@@ -587,7 +615,11 @@ function legacyFields(prefix, legacy, types) {
     h("summary", { text: "Items migrated from an older system" }),
     h("p", { class: "help", text: "If loan counts and dates from your old system were kept in item notes when you moved to FOLIO, " +
       "choose the note types that hold them, so the vendor gets the whole history. Otherwise leave these as None." }), rows);
-  return { el, value: () => Object.fromEntries(LEGACY_KEYS.map((k) => [k, inputs[k].value.trim() || null])) };
+  return { el, value: () => {
+    const out = Object.fromEntries(LEGACY_KEYS.map((k) => [k, inputs[k].value.trim() || null]));
+    out.created_date_note_type = noteTypeList([inputs.created_date_note_type.value, inputs.created_date_also.value, ...extra]);
+    return out;
+  } };
 }
 
 async function getChoices(force) {
@@ -1981,7 +2013,7 @@ function scheduleWords(text) {
 
 function stepAdd(body, W) {
   const form = stepForm(W, "Check and add", null, "Add feed");
-  const legacy = LEGACY_KEYS.filter((k) => W.legacy[k]).map((k) => `${SETTING_NAMES[k]}: ${W.legacy[k]}`);
+  const legacy = LEGACY_KEYS.filter((k) => W.legacy[k]).map((k) => `${SETTING_NAMES[k]}: ${noteTypesText(W.legacy[k])}`);
   const def = recipeLists(W.recipe.selection);
   form.content.append(
     kv([["Recipe", `${W.recipe.title} (${W.recipe.default_uses})`], ["Name", h("span", { class: "mono", text: W.name })],

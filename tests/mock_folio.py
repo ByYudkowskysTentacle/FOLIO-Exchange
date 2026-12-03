@@ -122,6 +122,17 @@ def default_data() -> dict:
         U(5): marc_content("in00000000005", "No items here"),
     }
     data.update({"instances": instances, "holdingsRecords": holdings, "items": items, "loans": loans, "srs": srs})
+    # Reference data only the write module reads (the builders never do, so byte parity is untouched).
+    data.update({
+        "statisticalCodes": [{"id": U(361), "code": "LEGACY", "name": "Migrated from the old system"},
+                             {"id": U(362), "code": "WEED", "name": "Weeding candidate"}],
+        "holdingsNoteTypes": [{"id": U(371), "name": "Legacy holdings note"}, {"id": U(372), "name": "Binding"}],
+        "instanceNoteTypes": [{"id": U(381), "name": "General note"}, {"id": U(382), "name": "Legacy bib note"}],
+        "holdingsRecordsSources": [{"id": U(391), "name": "FOLIO", "source": "folio"},
+                                   {"id": U(392), "name": "MARC", "source": "folio"}],
+        "instanceStatuses": [{"id": U(395), "name": "Cataloged", "code": "cat"},
+                             {"id": U(396), "name": "Uncataloged", "code": "uncat"}],
+    })
     return data
 
 
@@ -132,7 +143,42 @@ PATHS = {
     "/identifier-types": "identifierTypes", "/classification-types": "classificationTypes",
     "/instance-storage/instances": "instances", "/holdings-storage/holdings": "holdingsRecords",
     "/item-storage/items": "items", "/loan-storage/loans": "loans",
+    "/statistical-codes": "statisticalCodes", "/holdings-note-types": "holdingsNoteTypes",
+    "/instance-note-types": "instanceNoteTypes", "/holdings-sources": "holdingsRecordsSources",
+    "/instance-statuses": "instanceStatuses",
 }
+
+# One record by ID, read and written (the write module): path prefix -> data key.
+BY_ID = {"/item-storage/items/": "items", "/holdings-storage/holdings/": "holdingsRecords",
+         "/inventory/instances/": "instances"}
+# mod-inventory refuses a PUT to /inventory/instances/{id} that changes one of these on an instance whose source is
+# MARC (its InstancesController's blocked-field list, as of Trillium).
+MARC_BLOCKED_INSTANCE = ("hrid", "source", "title", "indexTitle", "alternativeTitles", "series", "identifiers",
+                         "contributors", "editions", "physicalDescriptions", "instanceFormatIds", "languages",
+                         "publication", "publicationFrequency", "publicationRange", "notes", "electronicAccess",
+                         "subjects", "classifications", "instanceTypeId", "modeOfIssuanceId", "precedingTitles",
+                         "succeedingTitles", "dates")
+QUICKMARC = "/records-editor/records"
+
+
+def quickmarc_fields(content: dict) -> list[dict]:
+    """MARC-in-JSON fields as quickMARC shows them: data fields as "$a text $b text", blank indicators as \\."""
+    out = []
+    for f in content["fields"]:
+        tag, v = next(iter(f.items()))
+        if isinstance(v, str):
+            out.append({"tag": tag, "content": v, "isProtected": tag in ("001", "005")})
+            continue
+        text = " ".join(f"${code} " + str(val).replace("$", "{dollar}") for sf in v["subfields"]
+                        for code, val in sf.items())
+        out.append({"tag": tag, "indicators": [v.get("ind1") if v.get("ind1", " ") != " " else "\\",
+                                               v.get("ind2") if v.get("ind2", " ") != " " else "\\"],
+                    "content": text, "isProtected": tag == "999"})
+    return out
+
+
+# Fields storage works out itself: what a PUT sends for them is dropped and the stored value kept.
+COMPUTED = ("effectiveCallNumberComponents", "effectiveShelvingOrder", "effectiveLocationId", "metadata")
 
 
 class MockFolio:
@@ -146,6 +192,20 @@ class MockFolio:
         self.expire_tokens = False
         self.valid_tokens: set[str] = set()
         self.password = "secret"         # what a login must give (a test may make it more distinctive)
+        self.passwords = {"fx-writer": "write-secret"}   # other accounts' passwords (the write module's)
+        self.token_users: dict[str, str] = {}
+        # The write module's side: versions of records read or written by ID, what was written, and hooks.
+        self.versions: dict[str, int] = {}
+        self.writes: list[dict] = []      # {"method", "path", "body", "user"} of every write received
+        self.fail_put: list[int] = []     # status codes to answer the next N PUTs with (nothing saved)
+        self.drop_put: list[bool] = []    # drop the next N PUTs' connections, after saving (True) or not
+        self.before_put = None            # callable(key, record_id): another person's edit between read and write
+        self.forbid: set[str] = set()     # path prefixes answered 403 (a permission the account lacks)
+        self.self_permissions: list[str] | None = None    # /users-keycloak/_self's list; None: no list given
+        self.self_status = 200            # what /users-keycloak/_self answers
+        # quickMARC (mod-quick-marc v8, Trillium): each record's editor view by its instance or holdings ID, made from
+        # the SRS content on first read (or put here by a test). sourceVersion is the SRS generation.
+        self.marc_views: dict[str, dict] = {}
         handler = self._handler()
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
@@ -178,6 +238,41 @@ class MockFolio:
             out.sort(key=lambda r: r["id"])
         return out
 
+    def find(self, key: str, record_id: str) -> dict | None:
+        return next((r for r in self.data[key] if r.get("id") == record_id), None)
+
+    def version(self, record_id: str) -> int:
+        return self.versions.setdefault(record_id, 1)
+
+    def quickmarc_view(self, external_id: str) -> dict | None:
+        if external_id not in self.marc_views:
+            content = self.data["srs"].get(external_id)
+            inst = self.find("instances", external_id)
+            if not content or inst is None:
+                return None
+            self.marc_views[external_id] = {
+                "parsedRecordId": str(uuid.uuid5(uuid.NAMESPACE_URL, f"parsed/{external_id}")),
+                "parsedRecordDtoId": str(uuid.uuid5(uuid.NAMESPACE_URL, f"dto/{external_id}")),
+                "externalId": external_id, "externalHrid": inst.get("hrid"), "marcFormat": "BIBLIOGRAPHIC",
+                "leader": content["leader"], "fields": quickmarc_fields(content), "suppressDiscovery": False,
+                "updateInfo": {"recordState": "ACTUAL", "updateDate": "2026-01-01T00:00:00Z"}, "sourceVersion": 1}
+        return self.marc_views[external_id]
+
+    def edit_marc(self, external_id: str, change) -> None:
+        """Another person's save in quickMARC: ``change(view)`` edits it; the SRS generation and the inventory
+        record's version go up."""
+        with self.lock:
+            view = self.quickmarc_view(external_id)
+            change(view)
+            view["sourceVersion"] += 1
+            self.versions[external_id] = self.version(external_id) + 1
+
+    def edit(self, key: str, record_id: str, change) -> None:
+        """Another person's save in FOLIO: ``change(record)`` edits it, and its version goes up."""
+        with self.lock:
+            change(self.find(key, record_id))
+            self.versions[record_id] = self.version(record_id) + 1
+
     def _handler(self):
         mock = self
 
@@ -199,6 +294,127 @@ class MockFolio:
                 tok = self.headers.get("x-okapi-token")
                 return tok in mock.valid_tokens and not mock.expire_tokens
 
+            def _text(self, code, text):
+                body = text.encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "text/plain")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def _user(self):
+                return mock.token_users.get(self.headers.get("x-okapi-token") or "", "")
+
+            def _by_id(self, path):
+                for prefix, key in BY_ID.items():
+                    if path.startswith(prefix) and path.count("/") == prefix.count("/"):
+                        return key, path[len(prefix):]
+                return None, None
+
+            def do_PUT(self):
+                u = urlparse(self.path)
+                length = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(length)
+                mock.requests.append(f"PUT {u.path}")
+                if not self._authed():
+                    return self._send(401, {"error": "unauthorized"})
+                if any(u.path.startswith(p) for p in mock.forbid):
+                    return self._text(403, "Access requires permission: inventory-storage.items.item.put")
+                if u.path.startswith(QUICKMARC + "/"):
+                    return self._quickmarc_put(u.path[len(QUICKMARC) + 1:], json.loads(raw or b"null"))
+                key, rid = self._by_id(u.path)
+                if key is None:
+                    return self._send(404, {"error": "not found"})
+                body = json.loads(raw or b"null")
+                mock.writes.append({"method": "PUT", "path": u.path, "body": copy.deepcopy(body),
+                                    "user": self._user()})
+                if mock.fail_put:
+                    code = mock.fail_put.pop(0)
+                    return self._text(code, f"mock failure {code}")
+                if mock.before_put:
+                    mock.before_put(key, rid)
+                drop = mock.drop_put.pop(0) if mock.drop_put else None
+                with mock.lock:
+                    stored = mock.find(key, rid)
+                    if stored is None:
+                        return self._text(404, f"Not found: {rid}")
+                    if not isinstance(body, dict) or body.get("id") != rid:
+                        return self._text(400, "The record's id does not match the path")
+                    if body.get("hrid") != stored.get("hrid"):
+                        return self._text(400, "The HRID can not be changed")
+                    if key == "instances" and "MARC" in str(stored.get("source") or ""):
+                        changed = [f for f in MARC_BLOCKED_INSTANCE if body.get(f) != stored.get(f)]
+                        if changed:
+                            return self._send(422, {"errors": [{"message": "Instance is controlled by MARC record, "
+                                                                "these fields are blocked and can not be updated: "
+                                                                + ",".join(changed)}]})
+                    current = mock.version(rid)
+                    if body.get("_version") != current:
+                        return self._text(409, f"Cannot update record {rid} because it has been changed "
+                                               f"(optimistic locking): Stored _version is {current}, _version of "
+                                               f"request is {body.get('_version')}")
+                    if drop is False:
+                        self.close_connection = True
+                        return None
+                    new = {k: v for k, v in body.items() if k != "_version" and k not in COMPUTED}
+                    for k in COMPUTED:
+                        if k in stored:
+                            new[k] = copy.deepcopy(stored[k])
+                    new.setdefault("metadata", {})["updatedDate"] = "2026-12-02T10:00:00.000+00:00"
+                    stored.clear()
+                    stored.update(new)
+                    mock.versions[rid] = current + 1
+                if drop:
+                    self.close_connection = True
+                    return None
+                return self._send(204)
+
+            def _quickmarc_put(self, rid, body):
+                mock.writes.append({"method": "PUT", "path": f"{QUICKMARC}/{rid}", "body": copy.deepcopy(body),
+                                    "user": self._user()})
+                if mock.fail_put:
+                    code = mock.fail_put.pop(0)
+                    return self._text(code, f"mock failure {code}")
+                if not isinstance(body, dict) or body.get("parsedRecordId") != rid:
+                    return self._send(400, {"message": "Request id and entity id are not equal", "type": "-1"})
+                ext = body.get("externalId")
+                if mock.before_put:
+                    mock.before_put("quickmarc", ext)
+                drop = mock.drop_put.pop(0) if mock.drop_put else None
+                with mock.lock:
+                    view = mock.quickmarc_view(ext) if ext else None
+                    if view is None or view["parsedRecordId"] != rid:
+                        return self._send(404, {"message": f"Record {rid} not found"})
+                    if body.get("sourceVersion") != view["sourceVersion"]:
+                        return self._send(409, {"message": f"Cannot update record {rid} because it has been changed "
+                                                           f"(optimistic locking): Stored _version is "
+                                                           f"{view['sourceVersion']}, _version of request is "
+                                                           f"{body.get('sourceVersion')}", "type": "-1",
+                                                "code": "OPTIMISTIC_LOCKING"})
+                    tags = [f.get("tag") for f in body.get("fields") or []]
+                    if tags.count("001") != 1 or (view["marcFormat"] == "BIBLIOGRAPHIC" and tags.count("245") != 1):
+                        return self._send(422, {"message": "Is unique tag", "type": "-1", "code": "ILLEGAL_FIELDS"})
+                    if drop is False:
+                        self.close_connection = True
+                        return None
+                    view["fields"] = copy.deepcopy(body["fields"])
+                    view["leader"] = body.get("leader", view["leader"])
+                    view["sourceVersion"] += 1
+                    mock.versions[ext] = mock.version(ext) + 1
+                if drop:
+                    self.close_connection = True
+                    return None
+                self.send_response(202)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return None
+
+            def do_DELETE(self):
+                path = urlparse(self.path).path
+                mock.requests.append(f"DELETE {path}")
+                mock.writes.append({"method": "DELETE", "path": path, "body": None, "user": self._user()})
+                return self._send(405, {"error": "not allowed"})
+
             def do_POST(self):
                 u = urlparse(self.path)
                 length = int(self.headers.get("Content-Length") or 0)
@@ -207,10 +423,12 @@ class MockFolio:
                 if u.path == "/authn/login-with-expiry":
                     if mock.fail_login:
                         return self._send(mock.fail_login.pop(0), {"error": "gateway busy"})
-                    if payload.get("password") != mock.password:
+                    user = (payload or {}).get("username") or ""
+                    if payload.get("password") != mock.passwords.get(user, mock.password):
                         return self._send(422, {"errors": [{"message": "bad password"}]})
                     tok = uuid.uuid4().hex
                     mock.valid_tokens.add(tok)
+                    mock.token_users[tok] = user
                     mock.expire_tokens = False
                     return self._send(201, {"accessTokenExpiration": "2099-01-01T00:00:00Z"},
                                       {"Set-Cookie": f"folioAccessToken={tok}; Path=/"})
@@ -236,6 +454,32 @@ class MockFolio:
                     return self._send(401, {"error": "unauthorized"})
                 if mock.fail_next:
                     return self._send(mock.fail_next.pop(0), {"error": "transient"})
+                if any(u.path.startswith(p) for p in mock.forbid):
+                    return self._text(403, "Access requires permission")
+                if u.path == QUICKMARC:
+                    with mock.lock:
+                        view = mock.quickmarc_view(q.get("externalId", ""))
+                        view = copy.deepcopy(view) if view else None
+                    if view is None:
+                        return self._send(404, {"message": "Record not found"})
+                    return self._send(200, view)
+                if u.path == "/users-keycloak/_self":
+                    if mock.self_status != 200:
+                        return self._send(mock.self_status, {"error": "refused"})
+                    out = {"user": {"id": U(990), "username": self._user(), "active": True,
+                                    "personal": {"lastName": "Writer", "email": "writer@example.org"}}}
+                    if mock.self_permissions is not None and q.get("expandPermissions") == "true":
+                        out["permissions"] = {"permissions": list(mock.self_permissions)}
+                    return self._send(200, out)
+                key, rid = self._by_id(u.path)
+                if key is not None:
+                    with mock.lock:
+                        rec = mock.find(key, rid)
+                        if rec is None:
+                            return self._text(404, f"Not found: {rid}")
+                        out = copy.deepcopy(rec)
+                        out["_version"] = mock.version(rid)
+                    return self._send(200, out)
                 if u.path == "/source-storage/source-records":
                     return self._send(200, {"sourceRecords": [], "totalRecords": len(mock.data["srs"])})
                 key = PATHS.get(u.path)

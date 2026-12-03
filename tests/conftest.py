@@ -31,7 +31,8 @@ def require_qt_if_asked(problem: str | None, environ=os.environ) -> None:
 QT_PROBLEM = _qt_problem()
 QT_LOADS = QT_PROBLEM is None
 require_qt_if_asked(QT_PROBLEM)
-pytest_plugins = ["pytestqt.plugin"] if QT_LOADS else []
+# writekit: the write module's fixtures (wsite, no_sleep).
+pytest_plugins = ["writekit", *(["pytestqt.plugin"] if QT_LOADS else [])]
 
 if QT_LOADS:
     # As the app does when it starts: on Python 3.10 and 3.11 PySide6 gives None and True back uncounted, and a run

@@ -56,6 +56,7 @@ FILTER_KEYS: dict[str, type] = {
     "exclude_item_statuses": list, "include_location_codes": list, "exclude_location_codes": list,
 }
 NOTE_TYPE_KEYS = ("circ_count_note_type", "created_date_note_type", "last_circ_date_note_type")
+LIST_NOTE_KEYS = ("created_date_note_type",)        # may name several note types, read in order
 # The note types, and the pattern their dates are written in when free text cannot read them.
 LEGACY_KEYS = (*NOTE_TYPE_KEYS, "date_format")
 EDITABLE = ("title", "schedule", "file_prefix", "filters", "checks", "legacy")
@@ -87,6 +88,19 @@ def schedule_problem(text: str) -> str | None:
     except ConfigError as exc:
         return str(exc)
     return None
+
+
+def note_type_list(value: list, key: str = "created_date_note_type") -> str | list[str] | None:
+    """A list of note type names from a form, tidied: blanks and repeats dropped, one name as plain text, none as
+    None. ConfigError for anything but names."""
+    if not all(isinstance(v, str) or v is None for v in value):
+        raise ConfigError(f"legacy.{key}: expected a note type name or a list of them.")
+    names: list[str] = []
+    for v in value:
+        v = (v or "").strip()
+        if v and v.lower() not in {n.lower() for n in names}:
+            names.append(v)
+    return names[0] if len(names) == 1 else names or None
 
 
 def date_format_problem(text: str | None) -> str | None:
@@ -414,6 +428,9 @@ def _apply(raw: dict, values: dict, recipe: Recipe | None) -> list[str]:
             raise ConfigError(f"legacy: only {', '.join(LEGACY_KEYS)}.")
         legacy = dict(raw.get("legacy") or {})
         for key, value in given.items():
+            if key in LIST_NOTE_KEYS and isinstance(value, list):
+                put(key, note_type_list(value, key), legacy)
+                continue
             if value is not None and not isinstance(value, str):
                 what = "a date pattern such as %d/%m/%Y" if key == "date_format" else "a note type name"
                 raise ConfigError(f"legacy.{key}: expected {what}.")

@@ -785,6 +785,13 @@ def _secret_target(site: Site, target: str) -> tuple[str, str, str | None, str]:
         f = site.folio
         return (credentials.FOLIO_SERVICE, credentials.folio_account(f["username"], f["tenant"]), f["secret"],
                 "FOLIO password")
+    if target == "folio-write":
+        w = site.writes
+        if not w.get("username"):
+            raise ConfigError("writes.username is not set in site.yaml, so there's no write account to store a "
+                              "password for.")
+        return (credentials.FOLIO_WRITE_SERVICE, credentials.folio_account(w["username"], site.folio["tenant"]),
+                w.get("secret"), "FOLIO write account password")
     if target == "webhook":
         return credentials.WEBHOOK_SERVICE, site.name, site.alerts.get("webhook"), "alert webhook URL"
     if target == "heartbeat":
@@ -807,6 +814,8 @@ def cmd_secret(args) -> int:
     site = _site(args)
     if args.action == "status":
         targets = ["folio"]
+        if site.writes.get("username"):
+            targets.append("folio-write")
         targets += [t for t in ALERT_TARGETS if site.alerts.get(t)]
         if (site.alerts.get("email") or {}).get("username"):
             targets.append("smtp")
@@ -816,14 +825,15 @@ def cmd_secret(args) -> int:
         for t in targets:
             service, account, ref, what = _secret_target(site, t)
             src = (site.folio_password_source() if t == "folio"
-                   else credentials.source(ref, service, account))
+                   else credentials.source(ref, service, account, env_first=credentials.FOLIO_WRITE_ENV)
+                   if t == "folio-write" else credentials.source(ref, service, account))
             print(f"{t:<14} {what}: {src}")
             missing = missing or src.startswith("NOT FOUND")
         print(f"\n(Keyring entries belong to the Windows or system user who stored them; this is {getpass.getuser()}. "
               "A scheduled task must run as the same user.)")
         return 1 if missing else 0
     if not args.target:
-        raise ConfigError("Say which secret: folio, smtp, webhook, heartbeat, or a feed name.")
+        raise ConfigError("Say which secret: folio, folio-write, smtp, webhook, heartbeat, or a feed name.")
     service, account, ref, what = _secret_target(site, args.target)
     if ref and str(ref).startswith("env:"):
         print(f"The {what} is read from the environment variable {ref[4:]} ({args.target}'s secret: {ref}). "
@@ -832,7 +842,7 @@ def cmd_secret(args) -> int:
     value = getpass.getpass(f"{what} for {account} (not shown): ")
     credentials.store(service, account, value)
     with History(site.history_path) as hist:
-        hist.audit(None, None if args.target in ("folio", "smtp", *ALERT_TARGETS) else args.target,
+        hist.audit(None, None if args.target in ("folio", "folio-write", "smtp", *ALERT_TARGETS) else args.target,
                    "secret stored", {"what": what, "service": service, "account": account})
     print(f"Stored the {what} in the system keyring ({service}, {account}).")
     if args.target in ALERT_TARGETS and not ref:
@@ -1084,7 +1094,7 @@ def build_parser() -> argparse.ArgumentParser:
     h.add_argument("--show", metavar="RUN", help="a run id (from the list) or run folder")
     se = sub.add_parser("secret", help="store a secret in the system keyring, or show where each comes from")
     se.add_argument("action", choices=["set", "status"])
-    se.add_argument("target", nargs="?", help="folio, smtp, webhook, heartbeat, or a feed name")
+    se.add_argument("target", nargs="?", help="folio, folio-write, smtp, webhook, heartbeat, or a feed name")
     sc = sub.add_parser("schedule", help="next runs, and the command that registers the hourly task")
     sc.add_argument("--register", action="store_true", help="register the hourly task now (Windows asks for "
                                                              "your Windows password)")
@@ -1098,7 +1108,17 @@ def build_parser() -> argparse.ArgumentParser:
     rn.add_argument("--yes", action="store_true", help="do not ask first (the scheduled task is then left to you)")
     la = sub.add_parser("launcher", help="make a file to double-click that opens the page for this site")
     la.add_argument("--folder", help="where to put it (default: your desktop)")
+    # The write module parses its own arguments (folio_exchange.writes.cli), so nothing here loads it.
+    wr = sub.add_parser("write", add_help=False, help="the write module: set values on FOLIO records from a file, "
+                                                      "with a preview, a log and undo (off until site.yaml turns it on)")
+    wr.add_argument("write_args", nargs=argparse.REMAINDER)
     return p
+
+
+def cmd_write(args) -> int:
+    from .writes.cli import run as run_write  # the one import of the write module outside it
+
+    return run_write(args.site, args.write_args, verbose=args.verbose)
 
 
 HANDLERS = {
@@ -1106,14 +1126,19 @@ HANDLERS = {
     "deliver": cmd_release, "sync": cmd_sync, "build": cmd_build, "feeds": cmd_feeds, "recipes": cmd_recipes,
     "upgrade": cmd_upgrade, "fields": cmd_fields, "history": cmd_history, "secret": cmd_secret,
     "schedule": cmd_schedule, "ui": cmd_ui, "launcher": cmd_launcher, "rename-site": cmd_rename_site,
-    "app": cmd_app,
+    "app": cmd_app, "write": cmd_write,
 }
 NO_SITE = {"init", "fields", "recipes", "app"}       # app sets up its own log, for the site it opens
 
 
 def main(argv: list[str] | None = None) -> int:
     _utf8_console()
-    args = build_parser().parse_args(argv)           # --version and --help answer even during an update
+    parser = build_parser()
+    args, extra = parser.parse_known_args(argv)       # --version and --help answer even during an update
+    if extra and args.command != "write":
+        parser.error(f"unrecognized arguments: {' '.join(extra)}")
+    if args.command == "write":
+        args.write_args = [*extra, *args.write_args]  # `write --help`: an option before the write command
     if updating.update_in_progress():                # the program folder is being swapped: start nothing
         if args.command == "run" and getattr(args, "due", False):
             print("FOLIO-Exchange is being updated, so this scheduled pass is skipped. The next one runs as usual.")

@@ -5,6 +5,9 @@ site.yaml
 !examples/site.yaml
 feeds/
 !examples/feeds/
+write-jobs/
+!examples/write-jobs/
+write-runs/
 local/
 .env
 .env.*

@@ -1,0 +1,25 @@
+# An example write job: two staff-only item notes from a values file keyed by item ID.
+# Copy it into your site's write-jobs folder, put your own values file beside it, and see docs/writes.md.
+# The values file here is made up: its IDs and dates match nothing in any FOLIO.
+job: legacy-history                 # the file's own name (write-jobs/legacy-history.yaml)
+title: Legacy history notes
+record_type: item                   # item | holdings | instance
+match:
+  key: id                           # id | hrid | barcode (barcode: items only)
+  column: item_id                   # the values file's column that holds the key
+input:
+  file: inputs/legacy-history.csv   # CSV, UTF-8, with a header row; relative to write-jobs/
+operations:
+  - add_note:
+      type: Legacy date added       # an item note type's name, made in FOLIO Settings first
+      from: date_added              # a column of the values file; an empty cell adds nothing
+      staff_only: true
+      check: date                   # refuse a record whose text the feeds wouldn't read as a date
+  - add_note:
+      type: Legacy last checkout
+      from: last_checkout
+      staff_only: true
+      check: date
+limits:
+  max_records: 6000                 # more rows than this stops the preview
+  max_errors: 10                    # this many failures or conflicts stops apply

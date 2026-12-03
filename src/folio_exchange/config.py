@@ -42,6 +42,10 @@ SITE_DEFAULTS: dict[str, Any] = {
     "runs": {"keep_local_runs": 5, "history_months": 12, "max_attempts_per_slot": 6, "timezone": None},
     "alerts": {"on": "failure", "webhook": None, "webhook_format": "slack", "email": None, "heartbeat": None},
     "recipe_sources": [],
+    # The write module (folio_exchange.writes): off until enabled; an account of its own is recommended. Feeds never
+    # use it.
+    "writes": {"enabled": False, "username": None, "secret": "keyring", "max_per_second": 5,
+               "preview_valid_hours": 24},
 }
 
 EMAIL_DEFAULTS: dict[str, Any] = {
@@ -77,6 +81,7 @@ class Site:
     runs: dict
     alerts: dict
     recipe_sources: list
+    writes: dict = field(default_factory=lambda: copy.deepcopy(SITE_DEFAULTS["writes"]))
     cache_path: Path = field(init=False)
     history_path: Path = field(init=False)
     lock_path: Path = field(init=False)
@@ -84,6 +89,10 @@ class Site:
     logs_dir: Path = field(init=False)
     feeds_dir: Path = field(init=False)
     recipe_dirs: list[Path] = field(init=False)
+    writes_path: Path = field(init=False)
+    write_lock_path: Path = field(init=False)
+    write_jobs_dir: Path = field(init=False)
+    write_runs_dir: Path = field(init=False)
 
     def __post_init__(self) -> None:
         def at(p: str) -> Path:
@@ -94,6 +103,10 @@ class Site:
         self.cache_path = data / "cache.sqlite"
         self.history_path = data / "history.sqlite"
         self.lock_path = data / "run.lock"
+        self.writes_path = data / "writes.sqlite"          # the write module's change log
+        self.write_lock_path = data / "write.lock"         # held by a write run, apart from the feeds' run.lock
+        self.write_jobs_dir = self.root / "write-jobs"
+        self.write_runs_dir = self.root / "write-runs"
         self.out_dir = at(self.paths["out"])
         self.logs_dir = at(self.paths["logs"])
         self.feeds_dir = at(self.paths["feeds"])
@@ -313,6 +326,19 @@ def validate_site(cfg: dict) -> list[str]:
             ZoneInfo(str(r["timezone"]))
         except (ZoneInfoNotFoundError, ValueError):
             p.append(f"runs.timezone: unknown time zone {r['timezone']!r} (use a name like America/New_York)")
+
+    w = cfg["writes"]
+    if not isinstance(w.get("enabled"), bool):
+        p.append("writes.enabled: must be true or false")
+    if w.get("username") is not None and not (isinstance(w["username"], str) and w["username"].strip()):
+        p.append("writes.username: the FOLIO account the write module signs in with, or null")
+    if not credentials.is_secret_ref(w.get("secret")):
+        p.append("writes.secret: must be keyring or env:NAME")
+    rate = w.get("max_per_second")
+    if isinstance(rate, bool) or not isinstance(rate, (int, float)) or not 0 < rate <= 50:
+        p.append("writes.max_per_second: a number of records a second, more than 0 and at most 50")
+    if not _int(w.get("preview_valid_hours"), 1) or w["preview_valid_hours"] > 168:
+        p.append("writes.preview_valid_hours: a whole number of hours from 1 to 168")
 
     a = cfg["alerts"]
     if a.get("on") not in {"failure", "always", "never"}:

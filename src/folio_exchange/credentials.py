@@ -18,6 +18,8 @@ from .errors import FxError
 log = logging.getLogger(__name__)
 
 FOLIO_SERVICE = "folio-exchange/folio"
+FOLIO_WRITE_SERVICE = "folio-exchange/folio-write"     # the write module's own FOLIO account (site.yaml writes:)
+FOLIO_WRITE_ENV = "FOLIO_WRITE_PASSWORD"
 SFTP_SERVICE = "folio-exchange/sftp"
 SMTP_SERVICE = "folio-exchange/smtp"
 WEBHOOK_SERVICE = "folio-exchange/webhook"

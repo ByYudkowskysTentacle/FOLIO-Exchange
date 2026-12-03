@@ -60,6 +60,12 @@ _LEGACY_FALLBACK = {
 }
 
 
+def note_names(value: str | list[str] | None) -> str:
+    """A legacy setting's note type, or its list of them, quoted: 'Old created' or 'A' or 'B'."""
+    names = value if isinstance(value, list) else [value]
+    return " or ".join(f"'{n}'" for n in names)
+
+
 def legacy_warnings(rep: BuildReport, legacy: dict) -> list[str]:
     """Plain warnings for legacy notes that were present but could not be read."""
     pattern = legacy.get("date_format")
@@ -70,7 +76,7 @@ def legacy_warnings(rep: BuildReport, legacy: dict) -> list[str]:
     for key, entry in rep.legacy_unparsed.items():
         what, fallback = _LEGACY_FALLBACK[key]
         hint = date_hint if what == "a date" else "Counts need one whole number, e.g. 12 or Checkouts: 1,234."
-        out.append(f"{entry['count']:,} '{legacy.get(key)}' notes (legacy.{key}) could not be read as {what}, so "
+        out.append(f"{entry['count']:,} {note_names(legacy.get(key))} notes (legacy.{key}) could not be read as {what}, so "
                    f"those items {fallback} (for example {', '.join(entry['examples'])}). {hint}")
     return out
 
