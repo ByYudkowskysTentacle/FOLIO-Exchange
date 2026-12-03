@@ -127,6 +127,32 @@ def test_alert_addresses_and_the_launcher_come_along(lib_site, keyring, monkeypa
     assert any("launcher on the desktop" in n for n in res["notes"])
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows shortcuts are made through the Windows Shell")
+def test_the_apps_shortcut_comes_along(lib_site, tmp_path):
+    """Regression guard: a shortcut left naming the old folder would start the app on a new, empty site there."""
+    from folio_exchange import winlink
+
+    app = tmp_path / "program" / "Scripts" / launcher.APP
+    app.parent.mkdir(parents=True)
+    app.write_bytes(b"MZ")
+    desk = tmp_path / "Desktop"
+    desk.mkdir()
+    old_link = launcher.write_shortcut(lib_site, desk, str(app))
+    res = siteops.rename_site(lib_site, "Lakeside", via="app", desktop=desk, run=no_task)
+    new_link = desk / "FOLIO-Exchange (Lakeside).lnk"
+    assert not old_link.exists()
+    assert winlink.read(new_link) == {"target": str(app), "arguments": f'--site "{lib_site.parent / "Lakeside"}"'}
+    assert f"The shortcut on the desktop now opens the new folder: {new_link}." in res["notes"]
+    # a shortcut of that name that starts something else isn't the app's: it stays as it is
+    other = tmp_path / "notepad.exe"
+    other.write_bytes(b"MZ")
+    winlink.write(new_link, str(other), "notes.txt")
+    res = siteops.rename_site(lib_site.parent / "Lakeside", "Harbor", via="app", desktop=desk, run=no_task)
+    assert winlink.read(new_link) == {"target": str(other), "arguments": "notes.txt"}
+    assert not (desk / "FOLIO-Exchange (Harbor).lnk").exists()
+    assert not any("shortcut" in n for n in res["notes"])
+
+
 def test_the_scheduled_task_is_named_with_the_commands_to_move_it(lib_site, monkeypatch, tmp_path):
     monkeypatch.setattr(siteops.platform, "system", lambda: "Windows")
     asked = []

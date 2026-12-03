@@ -8,15 +8,20 @@ A short wizard for library staff. It:
   1. finds Python 3.10 or newer, and offers to install Python 3.12 with winget if there is none
      (for this Windows user only, so no administrator rights are needed);
   2. asks for the install folder and a short name for this library's site;
-  3. installs FOLIO-Exchange in <install folder>\program, or updates it if it is already there;
-  4. makes a launcher, "FOLIO-Exchange (<name>).cmd", on the desktop: double-click it to open the page;
+  3. installs FOLIO-Exchange and its desktop app in <install folder>\program, or updates them if they are
+     already there;
+  4. makes a shortcut, "FOLIO-Exchange (<name>)", on the desktop: double-click it to open the app;
   5. offers to have Windows start FOLIO-Exchange every hour, so feeds run when they are due;
-  6. opens the FOLIO-Exchange page, where you connect to FOLIO and add vendor feeds.
+  6. opens the app, where you connect to FOLIO and add vendor feeds.
+
+The app needs Qt, which works with the 64-bit Python from python.org. With a Python that cannot run Qt (such as
+Anaconda's, or a 32-bit one), the installer goes on without the app: the desktop then gets a launcher,
+"FOLIO-Exchange (<name>).cmd", that opens the FOLIO-Exchange page in the web browser instead.
 
 The library's settings, run history and files live in <install folder>\<name>. Running the installer
 again updates FOLIO-Exchange and keeps them.
 
-The installer never asks for, reads or stores a FOLIO or vendor password: those are typed on the page.
+The installer never asks for, reads or stores a FOLIO or vendor password: those are typed in the app.
 It writes nothing to the registry and does not need administrator rights.
 
 Exit codes: 0 when everything is done, 1 when the installer stopped, 2 when FOLIO-Exchange is installed
@@ -37,10 +42,11 @@ Default: the main branch on GitHub, as a zip file, so Git is not needed.
 A branch or tag of the GitHub repository to install instead of main. Cannot be combined with -Source.
 
 .PARAMETER LauncherFolder
-Put the launcher in this folder instead of on the desktop. The folder is made if it is missing.
+Put the shortcut (or the page's launcher) in this folder instead of on the desktop. The folder is made if it is
+missing.
 
 .PARAMETER NoStart
-Do not open the FOLIO-Exchange page at the end.
+Do not open the app (or the page) at the end.
 
 .PARAMETER NoSchedule
 Do not set up scheduled runs, and do not ask about them.
@@ -518,7 +524,7 @@ function Select-SiteName([string]$Root) {
 function Get-RunningCopies([string]$Folder) {
     # FOLIO-Exchange processes started from this program folder: the page, the app, the tray, or a scheduled run.
     $prefix = $Folder.TrimEnd('\') + '\'
-    foreach ($process in @(Get-Process -Name 'folio-exchange', 'python', 'pythonw' -ErrorAction SilentlyContinue)) {
+    foreach ($process in @(Get-Process -Name 'folio-exchange', 'folio-exchange-app', 'python', 'pythonw' -ErrorAction SilentlyContinue)) {
         $file = $null
         try { $file = $process.Path } catch { $file = $null }
         if ($file -and $file.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) { $process }
@@ -687,7 +693,7 @@ try {
     $running = @(Get-RunningCopies $venv)
     if ($running.Count -gt 0) {
         Write-Warn 'FOLIO-Exchange is running from this folder right now: the page, the desktop app, the tray, or a scheduled run. Updating it while it runs can fail.'
-        Write-Text 'Close the black window that keeps the page open, and wait for any run to finish. Then continue.'
+        Write-Text 'Close the desktop app and the black window that keeps the page open, quit the tray (right-click its icon, then Quit the tray), and wait for any run to finish. Then continue.'
         if (-not (Read-YesNo 'Continue with the update now?' $false)) {
             Stop-Install 'Run the installer again once FOLIO-Exchange has stopped.'
         }
@@ -732,6 +738,7 @@ try {
     $download = $null
     $constraintsDir = $null
     $commit = $null
+    $appPip = $null
     try {
         $archive = $sourcePath
         if ($sourceUrl) {
@@ -770,6 +777,10 @@ try {
             Show-Output $r.Output
             Stop-Install 'FOLIO-Exchange could not be installed; the messages above say why. If they mention a connection problem, check that this computer can reach pypi.org and files.pythonhosted.org. If they mention a path that is too long, choose a shorter install folder. If FOLIO-Exchange was running, close it and try again.'
         }
+        # Then the desktop app: the desktop extra (Qt), from the same copy and with the same constraints.txt. It is
+        # a step of its own because FOLIO-Exchange works without it, through the page, so a failure only warns.
+        Write-Text 'Adding the desktop app. Qt, which it needs, is a large download, so this can take a few more minutes.'
+        $appPip = Invoke-Captured $venvPython ($pip + @('install') + $pipQuiet + $pinned + @('--upgrade', ('folio-exchange[desktop] @ ' + (ConvertTo-FileUrl $archive))))
     } finally {
         foreach ($temp in @($download, $constraintsDir)) {
             if ($temp -and (Test-Path -LiteralPath $temp)) {
@@ -789,9 +800,61 @@ try {
     if ($commit) { $version = '{0}, commit {1}' -f $version, $commit.Substring(0, 12) }
     if ($isUpdate) { Write-Host ('Updated: {0}' -f $version) } else { Write-Host ('Installed: {0}' -f $version) }
 
-    # ------------------------------------------------------------ 4. launcher
-    Write-Step 4 'Making the launcher'
+    # Can the program folder run the app? Qt loads only in a Python it was built for: a 64-bit one, such as
+    # python.org's. Anaconda's Python brings an older Visual C++ runtime than Qt needs, and there is no Qt for a
+    # 32-bit Python or one newer than Qt supports.
+    $appExe = Join-Path $venv 'Scripts\folio-exchange-app.exe'
+    $qt = Invoke-Captured $venvPython @('-I', '-X', 'utf8', '-c', 'import PySide6.QtWidgets,PySide6.QtNetwork')
+    $hasApp = ($qt.ExitCode -eq 0) -and (Test-Path -LiteralPath $appExe -PathType Leaf)
+    $appPipText = ''
+    if ($appPip) { $appPipText = $appPip.Output -join "`n" }
+    if ($hasApp) {
+        if ($appPip -and $appPip.ExitCode -eq 0) {
+            Write-Host 'Added the desktop app.'
+        } else {
+            if ($appPip) { Show-Output $appPip.Output }
+            Write-Warn 'Qt could not be updated; the messages above say why. The desktop app uses the Qt that was already installed.'
+            $script:ToDo.Add('Update Qt for the desktop app: run this installer again.')
+        }
+    } else {
+        $programPython = Get-PythonInfo $venvPython @()
+        $madeWith = 'the Python this program folder was made with'
+        if ($programPython) { $madeWith = 'Python {0}, which this program folder was made with' -f $programPython.Version }
+        $wrongPython = $true
+        if ($appPip -and $appPip.ExitCode -ne 0) {
+            Show-Output $appPip.Output
+            # pip finds no Qt for this Python (a 32-bit one, or one newer than Qt supports), as opposed to not
+            # reaching PyPI, after which it also finds nothing but has said it was retrying the connection.
+            $noWheel = ($appPipText -match 'no matching distribution found for (pyside6|shiboken6)') -or
+                       ($appPipText -match 'no matching distributions available for your environment:\s+(pyside6|shiboken6)')
+            $offline = $appPipText -match 'Retrying \(Retry\(|ConnectionError|ProxyError|SSLError|Max retries'
+            if ($noWheel -and -not $offline) {
+                Write-Warn ('There is no Qt for {0}, so the desktop app could not be added.' -f $madeWith)
+            } else {
+                $wrongPython = $false
+                Write-Warn 'The desktop app could not be added; the messages above say why. If they mention a connection problem, check that this computer can reach pypi.org and files.pythonhosted.org.'
+            }
+        } else {
+            Show-Output @($qt.Output | Where-Object { $_.Trim() -ne '' } | Select-Object -Last 3)
+            Write-Warn ('Qt, which the desktop app needs, does not load in {0}.' -f $madeWith)
+        }
+        Write-Text 'FOLIO-Exchange works without the app: the launcher on the desktop opens its page in your web browser instead. Only the app tells you when a new version is out.'
+        if ($wrongPython) {
+            $fix = 'Qt works with the 64-bit Python from python.org, not with Anaconda''s Python or a 32-bit one. To add the app, install Python 3.12 from https://www.python.org/downloads/windows/, delete the folder {0} (it holds only the program; this library''s settings are kept), then run this installer again.' -f $venv
+            Write-Text $fix
+            $script:ToDo.Add('Add the desktop app. ' + $fix)
+        } else {
+            $script:ToDo.Add('Add the desktop app: run this installer again.')
+        }
+    }
+
+    # ------------------------------------------------------------ 4. shortcut or launcher
+    # With the app, a shortcut that opens it (the page opens from the app); without, the page's launcher.
+    $what = 'launcher'
+    if ($hasApp) { $what = 'shortcut' }
+    if ($hasApp) { Write-Step 4 'Making the desktop shortcut' } else { Write-Step 4 'Making the launcher' }
     $launcherArgs = @('-s', $sitePath, 'launcher')
+    if ($hasApp) { $launcherArgs += '--app' }
     if ($launcherDir) {
         [void][System.IO.Directory]::CreateDirectory($launcherDir)
         $launcherArgs += @('--folder', $launcherDir)
@@ -799,33 +862,39 @@ try {
     $launcherPath = $null
     $r = Invoke-Captured $exe $launcherArgs
     if ($r.ExitCode -eq 0) {
+        $removed = @()
         foreach ($line in $r.StdOut) {
-            if ($line -match '^Made (.+\.cmd)\s*$') {
+            if ($line -match '^Made (.+\.(cmd|lnk))\s*$') {
                 $made = $Matches[1].Trim()
                 if (Test-Path -LiteralPath $made -PathType Leaf) { $launcherPath = $made }
+            } elseif ($line -match '^Removed ') {
+                $removed += $line      # the page's launcher from before, which the app's shortcut replaces
             }
         }
         if (-not $launcherPath) {
             # Not reported, or not readable: look where it should be.
             $where = $launcherDir
             if (-not $where) { $where = [Environment]::GetFolderPath('Desktop') }
-            $guess = Join-Path $where ('FOLIO-Exchange ({0}).cmd' -f $siteName)
+            $ext = '.cmd'
+            if ($hasApp) { $ext = '.lnk' }
+            $guess = Join-Path $where ('FOLIO-Exchange ({0}){1}' -f $siteName, $ext)
             if (Test-Path -LiteralPath $guess -PathType Leaf) { $launcherPath = $guess }
         }
         if ($launcherPath) {
             Write-Host ('Made {0}' -f $launcherPath)
-            Write-Host 'Double-click it to open the FOLIO-Exchange page.'
+            if ($hasApp) { Write-Host 'Double-click it to open FOLIO-Exchange.' } else { Write-Host 'Double-click it to open the FOLIO-Exchange page.' }
+            foreach ($line in $removed) { Write-Host $line }
         } else {
-            Write-Host 'The launcher was made. FOLIO-Exchange said:'
+            Write-Host ('The {0} was made. FOLIO-Exchange said:' -f $what)
             Show-Output $r.Output
         }
     } else {
         $later = Format-Command $exe $launcherArgs
-        Write-Warn 'The launcher could not be made. FOLIO-Exchange said:'
+        Write-Warn ('The {0} could not be made. FOLIO-Exchange said:' -f $what)
         Show-Output $r.Output
         Write-Host 'To make it later, run this in PowerShell:'
         Write-Host ('  {0}' -f $later)
-        $script:ToDo.Add(('Make the launcher. In PowerShell: {0}' -f $later))
+        $script:ToDo.Add(('Make the {0}. In PowerShell: {1}' -f $what, $later))
     }
 
     # ------------------------------------------------------------ 5. scheduled runs
@@ -858,7 +927,7 @@ try {
             if (Read-YesNo 'Set up scheduled runs now?' $true) {
                 Write-Text 'When asked, type the password you use to sign in to Windows (it is not shown) and press Enter. If you sign in with a PIN, use the password of your Microsoft or work account instead. Windows Task Scheduler keeps it; this installer does not see it.'
                 Write-Host ''
-                [void][System.IO.Directory]::CreateDirectory($sitePath)    # normally made by the launcher already
+                [void][System.IO.Directory]::CreateDirectory($sitePath)    # normally made with the shortcut already
                 Invoke-Interactive $exe $registerArgs
                 $code = $global:LASTEXITCODE
                 Write-Host ''
@@ -878,21 +947,32 @@ try {
         }
     }
 
-    # ------------------------------------------------------------ 6. the page
-    Write-Step 6 'Opening the FOLIO-Exchange page'
+    # ------------------------------------------------------------ 6. the app, or the page
+    $there = 'on the page'
+    if ($hasApp) { $there = 'in the app' }
+    if ($hasApp) { Write-Step 6 'Opening FOLIO-Exchange' } else { Write-Step 6 'Opening the FOLIO-Exchange page' }
     $nextSteps = {
-        Write-Text 'On the page:'
+        if ($hasApp) { Write-Text 'In the app:' } else { Write-Text 'On the page:' }
         Write-Text '1. Connect to FOLIO: the API address, the tenant id, and a user name and password. Your FOLIO administrator or hosting provider can give you these.' '' 2 3
         Write-Text '2. Add the vendor feeds, such as collectionHQ, with their passwords.' '' 2 3
-        Write-Text 'Passwords typed on the page are kept in Windows Credential Manager, never in files.'
+        Write-Text ('Passwords typed {0} are kept in Windows Credential Manager, never in files.' -f $there)
     }
     if ($NoStart) {
         Write-Host 'Skipped, as asked (-NoStart).'
-        if ($launcherPath) { Write-Text ('To open the page, double-click {0}.' -f [System.IO.Path]::GetFileName($launcherPath)) }
+        if ($launcherPath -and $hasApp) {
+            Write-Text ('To open FOLIO-Exchange, double-click {0} on the desktop.' -f [System.IO.Path]::GetFileNameWithoutExtension($launcherPath))
+        } elseif ($launcherPath) {
+            Write-Text ('To open the page, double-click {0}.' -f [System.IO.Path]::GetFileName($launcherPath))
+        }
         & $nextSteps
     } elseif (-not $launcherPath) {
-        $openLater = Format-Command $exe @('-s', $sitePath, 'ui')
-        Write-Warn 'Without the launcher, the page is not opened from here. To open it, run this in PowerShell:'
+        if ($hasApp) {
+            $openLater = Format-Command $appExe @('--site', $sitePath)
+            Write-Warn 'Without the shortcut, FOLIO-Exchange is not opened from here. To open it, run this in PowerShell:'
+        } else {
+            $openLater = Format-Command $exe @('-s', $sitePath, 'ui')
+            Write-Warn 'Without the launcher, the page is not opened from here. To open it, run this in PowerShell:'
+        }
         Write-Host ('  {0}' -f $openLater)
         & $nextSteps
     } else {
@@ -908,9 +988,15 @@ try {
                 $started = $false
             }
         }
-        if ($started) {
+        if ($started -and $hasApp) {
+            Write-Text 'FOLIO-Exchange opens in a window of its own in a moment. Its page in the web browser is still there: in the app, use Open in the browser page (Ctrl+B).'
+            & $nextSteps
+        } elseif ($started) {
             Write-Text 'The page opens in your web browser in a moment, with a black window beside it. Keep the black window open while you use the page; closing it closes the page.'
             & $nextSteps
+        } elseif ($hasApp) {
+            Write-Warn ('FOLIO-Exchange could not be opened from here. Double-click {0} to open it.' -f $launcherPath)
+            $script:ToDo.Add(('Open FOLIO-Exchange: double-click {0}' -f $launcherPath))
         } else {
             Write-Warn ('The page could not be opened from here. Double-click {0} to open it.' -f $launcherPath)
             $script:ToDo.Add(('Open the page: double-click {0}' -f $launcherPath))
@@ -922,15 +1008,21 @@ try {
     Write-Host '------------------------------------------------------------------------'
     if ($isUpdate) { Write-Host 'FOLIO-Exchange is updated.' -ForegroundColor Green } else { Write-Host 'FOLIO-Exchange is installed.' -ForegroundColor Green }
     Write-Host ('  Program:         {0} ({1})' -f $venv, $version)
+    if ($hasApp) { Write-Host '  Desktop app:     installed' } else { Write-Host '  Desktop app:     not installed (see above)' }
     Write-Host ('  Library site:    {0}' -f $sitePath)
-    if ($launcherPath) {
-        Write-Host ('  Launcher:        {0}, in {1}' -f [System.IO.Path]::GetFileName($launcherPath), [System.IO.Path]::GetDirectoryName($launcherPath))
+    $label = 'Launcher:       '
+    if ($hasApp) { $label = 'Shortcut:       ' }
+    if ($launcherPath -and $hasApp) {
+        Write-Host ('  {0} {1}, in {2}' -f $label, [System.IO.Path]::GetFileNameWithoutExtension($launcherPath), [System.IO.Path]::GetDirectoryName($launcherPath))
+    } elseif ($launcherPath) {
+        Write-Host ('  {0} {1}, in {2}' -f $label, [System.IO.Path]::GetFileName($launcherPath), [System.IO.Path]::GetDirectoryName($launcherPath))
     } else {
-        Write-Host '  Launcher:        not made yet'
+        Write-Host ('  {0} not made yet' -f $label)
     }
     Write-Host ('  Scheduled runs:  {0}' -f $scheduleState)
     Write-Host ''
     Write-Text 'To update FOLIO-Exchange later, run this installer again and give the same install folder and site name. The settings, passwords and run history are kept.'
+    if ($hasApp) { Write-Text 'The app also tells you, under Options, when a new version is out.' }
     if ($script:ToDo.Count -gt 0) {
         Write-Host ''
         Write-Host 'Still to do:' -ForegroundColor Yellow

@@ -4,6 +4,8 @@ import os
 import socket
 import subprocess
 import sys
+import types
+from pathlib import Path
 
 import pytest
 
@@ -81,9 +83,141 @@ def test_the_command_writes_into_the_folder_given(site, tmp_path, capsys):
 
 def test_the_launcher_names_this_install(monkeypatch, tmp_path):
     exe = tmp_path / ("folio-exchange.exe" if os.name == "nt" else "folio-exchange")
+    app = tmp_path / ("folio-exchange-app.exe" if os.name == "nt" else "folio-exchange-app")
     exe.write_text("")
+    app.write_text("")
     monkeypatch.setattr(sys, "executable", str(tmp_path / "python"))
     assert launcher.program_path() == str(exe)
+    assert launcher.app_path() == str(app)
+
+
+# ------------------------------------------------------------------ the desktop app's shortcut (Windows)
+windows_only = pytest.mark.skipif(os.name != "nt", reason="Windows shortcuts are made through the Windows Shell")
+UNICODE = "Łucja's lib (é) 100% & co"                   # Ł is outside the ANSI code page, which WScript.Shell keeps
+
+
+@pytest.fixture
+def app_install(tmp_path, monkeypatch):
+    """A stand-in for this install's desktop app, whose Qt loads (``state["qt"]`` set to a reason says it doesn't)."""
+    import folio_exchange.desktop as desktop
+
+    scripts = tmp_path / "program" / "Scripts"
+    scripts.mkdir(parents=True)
+    app = scripts / launcher.APP
+    app.write_bytes(b"MZ")
+    state = {"qt": None}
+    monkeypatch.setattr(launcher, "app_path", lambda: str(app))
+    monkeypatch.setattr(desktop, "qt_problem", lambda: state["qt"])
+    return types.SimpleNamespace(app=app, state=state)
+
+
+@windows_only
+def test_winlink_keeps_every_character_of_a_path(tmp_path):
+    from folio_exchange import winlink
+
+    folder = tmp_path / UNICODE
+    folder.mkdir()
+    target = folder / "folio-exchange-app.exe"
+    target.write_bytes(b"MZ")
+    link = tmp_path / "FOLIO-Exchange (Łucja).lnk"
+    arguments = f'--site "{folder}"'
+    winlink.write(link, str(target), arguments, folder=str(folder), description="Opens FOLIO-Exchange.")
+    assert winlink.read(link) == {"target": str(target), "arguments": arguments}
+    other = tmp_path / "not a shortcut.lnk"
+    other.write_text("plain text", encoding="utf-8")
+    with pytest.raises(OSError):
+        winlink.read(other)
+
+
+@windows_only
+def test_the_app_shortcut_opens_the_app_for_the_site_and_replaces_only_its_own(tmp_path, app_install):
+    site = tmp_path / UNICODE
+    desk = tmp_path / "Desktop"
+    desk.mkdir()
+    path = launcher.write_shortcut(site, desk, str(app_install.app))
+    assert path.name == "FOLIO-Exchange (Łucjas lib (é) 100 co).lnk"
+    from folio_exchange import winlink
+
+    assert winlink.read(path) == {"target": str(app_install.app), "arguments": f'--site "{site}"'}
+    assert launcher.app_shortcut(path) == str(app_install.app)
+    assert launcher.write_shortcut(site, desk, str(app_install.app)) == path          # its own: replaced
+    assert launcher.write_shortcut(Path("C:\\"), desk, str(app_install.app)).is_file()
+    assert winlink.read(desk / launcher.shortcut_name(Path("C:\\")))["arguments"] == '--site "C:\\\\"'
+    # a shortcut to something else, or a file that isn't a shortcut, is never replaced
+    notepad = tmp_path / "notepad.exe"
+    notepad.write_bytes(b"MZ")
+    winlink.write(path, str(notepad), f'--site "{site}"')
+    with pytest.raises(ConfigError, match="was not made by folio-exchange"):
+        launcher.write_shortcut(site, desk, str(app_install.app))
+    assert winlink.read(path)["target"] == str(notepad)
+    path.write_bytes(b"not a shortcut")
+    with pytest.raises(ConfigError, match="was not made by folio-exchange"):
+        launcher.write_shortcut(site, desk, str(app_install.app))
+    assert path.read_bytes() == b"not a shortcut"
+
+
+@windows_only
+def test_launcher_app_replaces_the_pages_launcher_but_never_another_file(site, tmp_path, app_install, capsys):
+    folder = tmp_path / "launchers"
+    folder.mkdir()
+    assert main(["-s", str(site), "launcher", "--folder", str(folder)]) == 0
+    page = folder / launcher.file_name(site, "Windows")
+    assert launcher.is_ours(page)
+    assert main(["-s", str(site), "launcher", "--folder", str(folder), "--app"]) == 0
+    out = capsys.readouterr().out
+    link = folder / launcher.shortcut_name(site)
+    assert f"Made {link}" in out and "open the desktop app" in out
+    assert f"Removed {page}" in out and "Ctrl+B" in out
+    assert not page.exists() and launcher.app_shortcut(link) == str(app_install.app)
+    # a file of the same name that the launcher command didn't make stays
+    page.write_bytes(b"@echo mine\r\n")
+    assert main(["-s", str(site), "launcher", "--folder", str(folder), "--app"]) == 0
+    assert page.read_bytes() == b"@echo mine\r\n" and "Removed" not in capsys.readouterr().out
+
+
+@windows_only
+def test_launcher_app_refuses_without_an_app_that_starts(site, tmp_path, app_install, capsys):
+    folder = tmp_path / "launchers"
+    folder.mkdir()
+    app_install.state["qt"] = "The FOLIO-Exchange desktop app needs Qt (PySide6), which isn't installed."
+    assert main(["-s", str(site), "launcher", "--folder", str(folder), "--app"]) == 1
+    assert "needs Qt" in capsys.readouterr().err
+    app_install.state["qt"] = None
+    app_install.app.unlink()
+    assert main(["-s", str(site), "launcher", "--folder", str(folder), "--app"]) == 1
+    assert "isn't installed with this copy" in capsys.readouterr().err
+    assert list(folder.iterdir()) == []                                  # nothing made either time
+
+
+def test_launcher_app_is_for_windows_only(site, tmp_path, monkeypatch, capsys):
+    from folio_exchange import cli
+
+    monkeypatch.setattr(cli.platform, "system", lambda: "Linux")
+    assert main(["-s", str(site), "launcher", "--folder", str(tmp_path), "--app"]) == 1
+    assert "folio-exchange-app --site" in capsys.readouterr().err
+    assert list(tmp_path.glob("FOLIO-Exchange*")) == []
+
+
+@windows_only
+def test_the_pages_launcher_replaces_an_app_shortcut_that_cannot_start(site, tmp_path, app_install, capsys):
+    """When the installer falls back to the page (Qt doesn't load any more), the app's shortcut it made before
+    would sit beside the page's launcher under the same name, and fail."""
+    folder = tmp_path / "launchers"
+    folder.mkdir()
+    link = launcher.write_shortcut(site, folder, str(app_install.app))
+    assert main(["-s", str(site), "launcher", "--folder", str(folder)]) == 0      # the app starts: kept
+    assert link.is_file() and "Removed" not in capsys.readouterr().out
+    other = tmp_path / "other" / launcher.APP
+    other.parent.mkdir()
+    other.write_bytes(b"MZ")
+    launcher.write_shortcut(site, folder, str(other))
+    app_install.state["qt"] = "Qt doesn't load."
+    assert main(["-s", str(site), "launcher", "--folder", str(folder)]) == 0      # another install's: kept
+    assert link.is_file() and "Removed" not in capsys.readouterr().out
+    launcher.write_shortcut(site, folder, str(app_install.app))
+    assert main(["-s", str(site), "launcher", "--folder", str(folder)]) == 0
+    assert not link.exists() and f"Removed {link}" in capsys.readouterr().out
+    assert launcher.is_ours(folder / launcher.file_name(site, "Windows"))
 
 
 # ------------------------------------------------------------------ the page's port

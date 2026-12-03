@@ -2,7 +2,7 @@
 
 A dry run builds real collectionHQ files from your library's own FOLIO data and sends them nowhere. It tests the connection, the account's permissions and the data itself before anything goes to a vendor. It takes about half an hour, plus the first download, whose length depends on the size of the catalogue.
 
-Prefer not to use the command line? The [installer](../installer/README.md) sets FOLIO-Exchange up and opens a page where you connect to FOLIO and add the collectionHQ feed; a feed added there starts as a dry run, and the page's Preview and Run do what sections 3 and 4 below do. This guide takes the same route at the command line.
+Prefer not to use the command line? The [installer](../installer/README.md) sets FOLIO-Exchange up with its desktop app and opens it. In the app (or, on a PC whose Python can't run the app, on the page the installer opens instead) you connect to FOLIO and add the collectionHQ feed; a feed added there starts as a dry run, and Preview and Run there do what sections 3 and 4 below do. This guide takes the same route at the command line.
 
 You run every step yourself, on a PC that can reach your FOLIO API. FOLIO-Exchange only reads from FOLIO, never reads user or patron records, and in a dry run uploads nothing. The whole route to a live collectionHQ feed, from this dry run to the first delivery and the schedule, is the [setup guide](https://github.com/ByYudkowskysTentacle/cHQ-FOLIO-Exchange-Recipe/blob/main/docs/setup.md) in cHQ FOLIO Exchange Recipe, the repository that holds the collectionHQ recipe and its documentation.
 
@@ -260,9 +260,9 @@ From now on, `folio-exchange -s $env:LOCALAPPDATA\FOLIO-Exchange\mylibrary feeds
 
 ## Renaming the site folder
 
-The site folder's name is the site's name: the page shows it at the top, alert messages carry it, and the scheduled task and the desktop launcher are named after it. To give it a proper name (say, from `mylibrary` to the library's name), use **Options** on the page, or `folio-exchange -s $env:LOCALAPPDATA\FOLIO-Exchange\mylibrary rename-site "Lakeside College Library"`. The folder stays where it is. Close every other FOLIO-Exchange window first, and wait for any run to finish: Windows will not rename a folder while a file in it is open, and you are told so if that happens (nothing is changed). The rename then:
+The site folder's name is the site's name: the page shows it at the top, alert messages carry it, and the scheduled task and the desktop shortcut or launcher are named after it. To give it a proper name (say, from `mylibrary` to the library's name), use **Options** in the app or on the page, or `folio-exchange -s $env:LOCALAPPDATA\FOLIO-Exchange\mylibrary rename-site "Lakeside College Library"`. The folder stays where it is. Close every other FOLIO-Exchange window first, and wait for any run to finish: Windows will not rename a folder while a file in it is open, and you are told so if that happens (nothing is changed). The rename then:
 
-- replaces the launcher on the desktop with one for the new name (a file you made yourself is left alone);
+- replaces the app's shortcut or the page's launcher on the desktop with one for the new name (a file you made yourself is left alone);
 - copies the webhook and heartbeat addresses stored in Windows Credential Manager to the new name;
 - tells you if the scheduled task still runs the old folder. Register it again, which asks for your Windows password, and delete the old task. `rename-site` at the command line offers to do both; on the page you get the two commands to run;
 - tells you if `FOLIO_EXCHANGE_SITE` still names the old folder.
@@ -275,14 +275,14 @@ If you move the site folder somewhere else (for example into `%LOCALAPPDATA%\FOL
 
 - Register the hourly task again for the new folder with `schedule --register`. The task is named after the folder (`FOLIO-Exchange (mylibrary)`), so if the name changed, delete the old task in Task Scheduler.
 - Store the webhook and heartbeat addresses again with `secret set webhook` and `secret set heartbeat`: Windows Credential Manager keeps them under the folder's name, so after a rename they are not found. Until then `check` and the page warn that alerts or the heartbeat cannot be sent.
-- If you made a desktop launcher, make it again with `launcher`: it names the old folder. If the folder's name changed, delete the old launcher.
+- If the desktop has FOLIO-Exchange's shortcut or launcher, make it again with `launcher --app` (the shortcut, which opens the app) or `launcher` (the launcher, which opens the page): it names the old folder. If the folder's name changed, delete the old one.
 - If you had set `FOLIO_EXCHANGE_SITE`, set it again with `setx` for the new folder.
 
 ## Updating FOLIO-Exchange
 
-A new release only replaces the program in `%LOCALAPPDATA%\FOLIO-Exchange\venv`. Everything else stays as it is: the site folder (`site.yaml`, the feed files in `feeds\`, the cache and run history in `data\`, the files in `out\`, the logs) and the passwords in Windows Credential Manager. The scheduled task keeps working, because it points at the same `folio-exchange.exe`. (If you set FOLIO-Exchange up with the installer, the program is in `%LOCALAPPDATA%\FOLIO-Exchange\program` instead; to update it, run the installer again.)
+A new release only replaces the program in `%LOCALAPPDATA%\FOLIO-Exchange\venv`. Everything else stays as it is: the site folder (`site.yaml`, the feed files in `feeds\`, the cache and run history in `data\`, the files in `out\`, the logs) and the passwords in Windows Credential Manager. The scheduled task keeps working, because it points at the same `folio-exchange.exe`. (If you set FOLIO-Exchange up with the installer, the program is in `%LOCALAPPDATA%\FOLIO-Exchange\program` instead; to update it, run the installer again, or, once a signed release is out, use **Install X.Y.Z…** under Options in the app.)
 
-To update, in PowerShell, at a time when no run is due and with the page closed (close its black window), since Windows cannot replace a program that is running. In a new window, first make the command available as in section 1:
+To update, in PowerShell, at a time when no run is due and with the desktop app and the page closed (close the page's black window), since Windows cannot replace a program that is running. In a new window, first make the command available as in section 1:
 
 ```powershell
 & $env:LOCALAPPDATA\FOLIO-Exchange\venv\Scripts\python -m pip install --upgrade --force-reinstall -c https://raw.githubusercontent.com/ByYudkowskysTentacle/FOLIO-Exchange/main/constraints.txt "folio-exchange @ git+https://github.com/ByYudkowskysTentacle/FOLIO-Exchange.git@main"
