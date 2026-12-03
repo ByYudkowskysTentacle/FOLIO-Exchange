@@ -5,7 +5,8 @@ record's FOLIO fields directly. The record is read with ``GET /records-editor/re
 whole with ``PUT /records-editor/records/<parsedRecordId>``, sending back what was read with the one field changed.
 Both version checks are sent: ``sourceVersion`` (the SRS generation, checked from Trillium) and
 ``relatedRecordVersion`` (the instance's or holdings record's ``_version``, checked before Trillium). A stale one is
-a 409, as for any record. A 202 with no body means it's saved (Trillium saves before answering).
+a 409, as for any record. The answer is a 202 with no body: from Trillium the record is saved by then, before it the
+save is only accepted, so the engine reads the record back to see the change (``engine.write_one``'s ``confirm``).
 
 Fields are limited to local notes and local fields (5XX and 900-998): never the control fields, 999 (FOLIO's own
 IDs), or fields FOLIO requires or links to authorities. A data field's content is quickMARC's string form,
@@ -141,9 +142,13 @@ def reverse(view: dict, detail: dict) -> str | None:
             note = f"the {added['tag']} field {added['content']!r} isn't there any more"
         else:
             fields.pop(i)
+    there = list(fields)            # each field still there stands for one removed field like it, not for all
     for gone in detail.get("removed") or []:
-        if not any(same_field(f, gone) for f in fields):
+        i = next((i for i, f in enumerate(there) if same_field(f, gone)), None)
+        if i is None:
             fields = insert_field(fields, gone)
+        else:
+            there.pop(i)
     view["fields"] = fields
     return note
 

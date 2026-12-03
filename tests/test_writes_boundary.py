@@ -247,7 +247,7 @@ def test_the_read_client_still_cannot_write_through_the_mock(folio):
 def test_writes_are_off_by_default(site):
     s = load_site(site)
     assert s.writes == {"enabled": False, "username": None, "secret": "keyring", "max_per_second": 5,
-                        "preview_valid_hours": 24}
+                        "preview_valid_hours": 24, "check_permissions": True}
     assert s.writes_path == s.root / "data" / "writes.sqlite" and s.write_lock_path.name == "write.lock"
     with pytest.raises(account.WritesOff, match="writes.enabled: true"):
         account.client_for(s)
@@ -258,7 +258,7 @@ def test_writes_are_off_by_default(site):
     ({"max_per_second": 0}, "writes.max_per_second"), ({"max_per_second": 500}, "writes.max_per_second"),
     ({"preview_valid_hours": 0}, "writes.preview_valid_hours"), ({"secret": "plain"}, "writes.secret"),
     ({"username": ""}, "writes.username"), ({"colour": "red"}, "writes.colour: unknown setting"),
-    ({"password": "x"}, "secrets never go in files"),
+    ({"password": "x"}, "secrets never go in files"), ({"check_permissions": "no"}, "writes.check_permissions"),
 ])
 def test_bad_writes_settings_are_refused(site, writes, words):
     turn_on(site, **writes)
@@ -349,6 +349,23 @@ def test_secret_set_folio_write_stores_under_its_own_service(wsite, monkeypatch,
     assert "typed-write-pass" not in out and "folio-exchange/folio-write" in out
     assert main(["-s", str(wsite), "secret", "status"]) == 0
     assert "folio-write" in capsys.readouterr().out
+
+
+def test_secret_status_wants_a_write_password_only_when_one_is_used(wsite, monkeypatch, capsys):
+    """Regression: it listed folio-write, and failed, whenever writes.username was set: also when that named the
+    feeds' account, whose own password is used, and while writing was off."""
+    monkeypatch.delenv("FOLIO_WRITE_PASSWORD")
+    monkeypatch.setitem(sys.modules, "keyring", None)
+    assert main(["-s", str(wsite), "secret", "status"]) == 1                # its own account, on, no password
+    assert "folio-write" in capsys.readouterr().out
+    turn_on(wsite, enabled=False)
+    assert main(["-s", str(wsite), "secret", "status"]) == 0
+    assert "not used while writes.enabled is false" in capsys.readouterr().out
+    turn_on(wsite, username=" FX_Reader ")                                  # the feeds' account, in other letters
+    assert main(["-s", str(wsite), "secret", "status"]) == 0
+    assert "folio-write" not in capsys.readouterr().out
+    assert main(["-s", str(wsite), "secret", "set", "folio-write"]) == 1
+    assert "writes.username is the feeds' account" in capsys.readouterr().err
 
 
 def test_folio_write_is_not_a_feed_name(site):

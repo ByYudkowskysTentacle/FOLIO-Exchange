@@ -24,7 +24,7 @@ It's off until you turn it on, and the feeds never use it.
      username: fx-writer          # the account made for writing; left out, the feeds' account writes
    ```
 
-   The other settings, `max_per_second` (5) and `preview_valid_hours` (24), rarely need changing.
+   The other settings, `max_per_second` (5), `preview_valid_hours` (24) and `check_permissions` (true), rarely need changing.
 4. **Check it:**
 
    ```
@@ -35,7 +35,7 @@ It's off until you turn it on, and the feeds never use it.
 
 ### What the account needs
 
-Each job needs to read and write its record type and to read the reference data it names. `write preview` checks this before it reads any record, and names any permission the account lacks along with the capability Eureka calls it. For a job that adds item notes from a file keyed by item ID:
+Each job needs to read and write its record type and to read the reference data it names. `write preview` checks this before it reads any record, and names any permission the account lacks along with the capability Eureka calls it. The check reads FOLIO's own list of what the account may do. If the account does hold a permission the check says is missing, that list is incomplete: set `check_permissions: false` under `writes` in `site.yaml` and preview again. The preview then only mentions it, and FOLIO still refuses anything the account may not do. For a job that adds item notes from a file keyed by item ID:
 
 | Permission | Eureka capability |
 | --- | --- |
@@ -108,11 +108,11 @@ operations:
 
 Only local notes and fields can be changed: 500 to 599 and 900 to 998. A job with `marc_field` holds only `marc_field` operations; put changes to FOLIO fields in a job of their own. A record whose source isn't MARC is refused, and so is one with no MARC record in FOLIO.
 
-The write account needs `marc-records-editor.item.get` and `marc-records-editor.item.put`, and can read the record type. It doesn't need to write instances or holdings records directly. Preview, apply, undo and the log work as for any job.
+The write account needs `marc-records-editor.item.get` and `marc-records-editor.item.put`, and can read the record type. It doesn't need to write instances or holdings records directly. Preview, apply, undo and the log work as for any job. After each save, apply reads the record back to see the change in it, since quickMARC's answer alone doesn't say it's saved.
 
 ### The values file
 
-CSV with a header row, saved as UTF-8 (Excel's "CSV UTF-8" is fine). One row per record, with the key in the column `match.column` names. The preview stops, naming the line, when a key is blank or listed twice, a column the job reads is missing, or there are more rows than `max_records`.
+CSV with a header row, saved as UTF-8 (Excel's "CSV UTF-8" is fine). One row per record, with the key in the column `match.column` names. The preview stops, naming the line the row starts on, when a key is blank or listed twice, a column the job reads is missing, or there are more rows than `max_records`.
 
 Reference data is looked up by name: note types, statistical codes, loan types. A name that isn't in FOLIO, or that two records share, stops the preview. Make it in FOLIO Settings first; the write module never creates reference data.
 
@@ -132,11 +132,13 @@ It says how many records will change, how many are already done and how many can
 folio-exchange write apply legacy-history --limit 10
 ```
 
-Start with `--limit 10`, check those records in FOLIO, then apply the rest with the same command and no `--limit`. A run that stops, for any reason, carries on from where it stopped when you run it again.
+Start with `--limit 10`, check those records in FOLIO, then apply the rest with the same command and no `--limit`. A run that stops, for any reason, carries on from where it stopped when you run it again. After an undo, the same command applies the undone records again.
 
 Apply won't use a preview when the job file, the values file, the FOLIO address or the write account has changed since, or the preview is more than 24 hours old. Preview again then.
 
-For each record, apply reads it again first. A record someone changed since the preview is skipped, never overwritten. If someone saves it in the moment between, apply reads it again and tries once more, then skips it. The run stops after `max_errors` failures, after five failures in a row, at the first refusal from FOLIO, or when you press Ctrl+C (it finishes the record in hand first). Run the same command again to try the records that didn't save; preview again to include the ones that changed. Only one write run at a time works on a site; feeds keep running meanwhile.
+For each record, apply reads it again first. A record someone changed since the preview is skipped, never overwritten. If someone saves it in the moment between, apply reads it again and tries once more, then skips it. The run stops after `max_errors` failures, after five failures in a row, at the first refusal from FOLIO, or when you press Ctrl+C (it finishes the record in hand first; a second Ctrl+C stops at once). Run the same command again to try the records that didn't save; preview again to include the ones that changed. Only one write run at a time works on a site; feeds keep running meanwhile.
+
+Each change is written to the log just before it's sent to FOLIO. If a run is cut off in the middle of a save (the computer shuts down, or you press Ctrl+C twice), or FOLIO never confirms one, the log shows that change as `unconfirmed`. The next `write apply` or `write undo` reads that record back first and says what it found: saved, or not saved. You don't need to do anything else.
 
 **Undo** reverses one apply run's own changes:
 
@@ -145,7 +147,7 @@ folio-exchange write log
 folio-exchange write undo 12
 ```
 
-It shows a preview of what it will change back, then asks for the job's name. Notes the run added are removed, notes it removed come back, a MARC field the run added comes out and the ones it removed or replaced come back, and a field goes back to its old value only if it still holds the run's value. Anything someone changed since is left as it is, and the preview says so. An apply done in two parts (`--limit`, then the rest) is two runs, each undone on its own.
+It shows a preview of what it will change back, then asks for the job's name. Notes the run added are removed, notes it removed come back (every one, when several read the same), a MARC field the run added comes out and the ones it removed or replaced come back, and a field goes back to its old value only if it still holds the run's value. Anything someone changed since is left as it is, and the preview says so. An apply done in two parts (`--limit`, then the rest) is two runs, each undone on its own.
 
 ## The log
 

@@ -45,7 +45,7 @@ SITE_DEFAULTS: dict[str, Any] = {
     # The write module (folio_exchange.writes): off until enabled; an account of its own is recommended. Feeds never
     # use it.
     "writes": {"enabled": False, "username": None, "secret": "keyring", "max_per_second": 5,
-               "preview_valid_hours": 24},
+               "preview_valid_hours": 24, "check_permissions": True},
 }
 
 EMAIL_DEFAULTS: dict[str, Any] = {
@@ -128,6 +128,12 @@ class Site:
             f["secret"], credentials.FOLIO_SERVICE, credentials.folio_account(f["username"], f["tenant"]),
             env_first="FOLIO_PASSWORD",
         )
+
+    def write_username(self) -> str | None:
+        """writes.username when it names an account of its own (not folio.username, in any letters), else None:
+        the feeds' account writes then, with its own password."""
+        user = str(self.writes.get("username") or "").strip()
+        return user if user and user.lower() != str(self.folio.get("username") or "").strip().lower() else None
 
     def folio_password_source(self) -> str:
         f = self.folio
@@ -339,6 +345,8 @@ def validate_site(cfg: dict) -> list[str]:
         p.append("writes.max_per_second: a number of records a second, more than 0 and at most 50")
     if not _int(w.get("preview_valid_hours"), 1) or w["preview_valid_hours"] > 168:
         p.append("writes.preview_valid_hours: a whole number of hours from 1 to 168")
+    if not isinstance(w.get("check_permissions"), bool):
+        p.append("writes.check_permissions: must be true or false")
 
     a = cfg["alerts"]
     if a.get("on") not in {"failure", "always", "never"}:

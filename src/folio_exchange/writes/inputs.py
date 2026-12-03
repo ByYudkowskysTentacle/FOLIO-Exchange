@@ -65,7 +65,12 @@ def read_values(job: Job) -> Values:
     limit = job.limits["max_records"]
     rows: list[Row] = []
     keys: dict[str, int] = {}
-    for line_no, cells in enumerate(reader, start=2):
+    while True:
+        line_no = reader.line_num + 1                   # where this row starts: a quoted cell may run over lines
+        try:
+            cells = next(reader)
+        except StopIteration:
+            break
         if not any(c.strip() for c in cells):
             continue                                    # a blank line, often the last
         if len(cells) > len(header):

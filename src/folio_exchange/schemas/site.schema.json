@@ -305,6 +305,10 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 168
+        },
+        "check_permissions": {
+          "type": "boolean",
+          "description": "Stop a write run before it reads any record when FOLIO's list of the write account's permissions lacks one the job needs. False only says so; FOLIO still refuses what the account may not do."
         }
       }
     }

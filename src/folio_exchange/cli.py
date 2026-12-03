@@ -790,7 +790,11 @@ def _secret_target(site: Site, target: str) -> tuple[str, str, str | None, str]:
         if not w.get("username"):
             raise ConfigError("writes.username is not set in site.yaml, so there's no write account to store a "
                               "password for.")
-        return (credentials.FOLIO_WRITE_SERVICE, credentials.folio_account(w["username"], site.folio["tenant"]),
+        user = site.write_username()
+        if user is None:
+            raise ConfigError("writes.username is the feeds' account, so the write module signs in with the FOLIO "
+                              "password: `folio-exchange secret set folio`.")
+        return (credentials.FOLIO_WRITE_SERVICE, credentials.folio_account(user, site.folio["tenant"]),
                 w.get("secret"), "FOLIO write account password")
     if target == "webhook":
         return credentials.WEBHOOK_SERVICE, site.name, site.alerts.get("webhook"), "alert webhook URL"
@@ -814,7 +818,7 @@ def cmd_secret(args) -> int:
     site = _site(args)
     if args.action == "status":
         targets = ["folio"]
-        if site.writes.get("username"):
+        if site.write_username():           # an account of its own; the feeds' account uses the FOLIO password
             targets.append("folio-write")
         targets += [t for t in ALERT_TARGETS if site.alerts.get(t)]
         if (site.alerts.get("email") or {}).get("username"):
@@ -827,8 +831,9 @@ def cmd_secret(args) -> int:
             src = (site.folio_password_source() if t == "folio"
                    else credentials.source(ref, service, account, env_first=credentials.FOLIO_WRITE_ENV)
                    if t == "folio-write" else credentials.source(ref, service, account))
-            print(f"{t:<14} {what}: {src}")
-            missing = missing or src.startswith("NOT FOUND")
+            unused = t == "folio-write" and not site.writes.get("enabled")
+            print(f"{t:<14} {what}: {src}" + (" (not used while writes.enabled is false)" if unused else ""))
+            missing = missing or (src.startswith("NOT FOUND") and not unused)
         print(f"\n(Keyring entries belong to the Windows or system user who stored them; this is {getpass.getuser()}. "
               "A scheduled task must run as the same user.)")
         return 1 if missing else 0

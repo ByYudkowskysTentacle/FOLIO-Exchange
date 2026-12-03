@@ -392,3 +392,147 @@ def test_the_updater_copies_the_write_log(pilot, typed, tmp_path):
     assert got["copied"] == [str(pilot)] and copy.is_file()
     with sqlite3.connect(copy) as db:
         assert db.execute("SELECT count(*) FROM runs").fetchone()[0] == 1
+
+
+# ------------------------------------------------------------------ regressions from the review of the first series
+def test_apply_after_an_undo_applies_the_undone_records_again(pilot, folio, typed, capsys):
+    """Regression: records an undo had reversed still counted as applied, so apply left them out and said every
+    change was applied."""
+    for n in (21, 22):
+        folio.edit("items", U(n), lambda r: r.setdefault("notes", []))    # as FOLIO gives an item with no notes
+    write(pilot, "preview", JOB)
+    assert write(pilot, "apply", JOB, "--limit", "2") == 0                 # run 2: it21, it22
+    assert write(pilot, "undo", "2") == 0                                  # run 3
+    assert folio.find("items", U(21))["notes"] == []
+    capsys.readouterr()
+    assert write(pilot, "apply", JOB) == 0                                 # run 4: all three, not just it23
+    out = capsys.readouterr().out
+    assert "This changes 3 items in FOLIO" in out and "Applied:               3" in out
+    assert folio.find("items", U(21))["notes"] == NOTES_21 and len(folio.find("items", U(22))["notes"]) == 1
+    assert write(pilot, "apply", JOB) == 0
+    assert "Nothing to apply" in capsys.readouterr().out
+    assert write(pilot, "undo", "4") == 0 and folio.find("items", U(21))["notes"] == []
+
+
+def test_apply_refuses_a_values_file_changed_while_it_asked_for_the_name(pilot, folio, monkeypatch, capsys):
+    """Regression: the file was checked before the question and read again after it, with no second check."""
+    write(pilot, "preview", JOB)
+
+    def swap_then_type(prompt=""):
+        write_values(pilot, [PILOT_ROWS[0], [U(21), "2011-11-11", ""], *PILOT_ROWS[2:]])
+        return JOB
+    monkeypatch.setattr("builtins.input", swap_then_type)
+    assert write(pilot, "apply", JOB) == 1
+    assert "The values file changed since the preview" in capsys.readouterr().err
+    assert puts(folio) == [] and [r["kind"] for r in runs_of(pilot)] == ["preview"]
+
+
+def runs_of(site) -> list[dict]:
+    with WriteLog(load_site(site).writes_path) as wl:
+        return list(reversed(wl.runs(limit=100)))
+
+
+def cut_off_the_next_save(monkeypatch, after_saving: bool) -> None:
+    """The next save ends as a second Ctrl+C or a killed program ends it: after FOLIO saved it, or before it was
+    sent."""
+    from folio_exchange.writes.client import WriteClient
+
+    real, fired = WriteClient.request, []
+
+    def request(self, method, path, **kw):
+        if method == "PUT" and not fired:
+            fired.append(path)
+            if after_saving:
+                real(self, method, path, **kw)
+            raise KeyboardInterrupt
+        return real(self, method, path, **kw)
+    monkeypatch.setattr(WriteClient, "request", request)
+
+
+@pytest.mark.parametrize("saved", [True, False])
+def test_a_save_cut_off_is_in_the_log_and_the_next_run_settles_it(pilot, folio, typed, monkeypatch, capsys, saved):
+    """Regression: a change was logged only after FOLIO answered, so one cut off in between was in FOLIO and not
+    in the log, where undo couldn't find it."""
+    write(pilot, "preview", JOB)
+    cut_off_the_next_save(monkeypatch, saved)
+    assert write(pilot, "apply", JOB) == 1
+    out = capsys.readouterr().out
+    assert "stopped at once" in out and "wasn't confirmed" in out
+    [row] = log_rows(pilot, 2)
+    assert row["record_id"] == U(21) and row["status"] == "unconfirmed" and row["after"] == {"notes": NOTES_21}
+    assert len(puts(folio)) == (1 if saved else 0)
+
+    assert write(pilot, "apply", JOB) == 0                                 # run 3: reads it21 back first
+    out = capsys.readouterr().out
+    assert "An earlier write run couldn't confirm every save" in out and f"Run 2, line 2 ({U(21)})" in out
+    [row] = log_rows(pilot, 2)
+    if saved:
+        assert row["status"] == "applied" and row["version_after"] == 2 and "This changes 2 items" in out
+        assert runs_of(pilot)[1]["counts"]["applied"] == 1
+    else:
+        assert row["status"] == "failed" and "not saved" in row["message"] and "This changes 3 items" in out
+    assert [w["path"].rsplit("/", 1)[1] for w in puts(folio)] == [U(21), U(22), U(23)]      # each saved once
+    assert folio.find("items", U(21))["notes"] == NOTES_21
+
+
+def test_undo_reverses_a_save_that_was_cut_off(pilot, folio, typed, monkeypatch, capsys):
+    folio.edit("items", U(21), lambda r: r.setdefault("notes", []))
+    write(pilot, "preview", JOB)
+    cut_off_the_next_save(monkeypatch, after_saving=True)
+    assert write(pilot, "apply", JOB) == 1
+    assert folio.find("items", U(21))["notes"] == NOTES_21                  # in FOLIO, and not yet logged applied
+    capsys.readouterr()
+    assert write(pilot, "undo", "2") == 0
+    out = capsys.readouterr().out
+    assert "Read back now" in out and "Will change back:  1" in out
+    assert folio.find("items", U(21))["notes"] == []
+
+
+def test_a_409_to_the_second_copy_of_a_save_that_landed_is_applied(pilot, folio, typed, no_sleep):
+    """Regression: FOLIO saved the record, a gateway answered 503, the client sent it again and got 409; the record
+    was then logged as skipped, "changed since preview", though this run had changed it."""
+    write(pilot, "preview", JOB)
+    folio.late_put = [503]
+    assert write(pilot, "apply", JOB) == 0
+    rows = {r["record_id"]: r for r in log_rows(pilot, last_run(pilot)["id"])}
+    assert rows[U(21)]["status"] == "applied" and "409 to a second copy" in rows[U(21)]["message"]
+    assert rows[U(21)]["after"] == {"notes": NOTES_21} and rows[U(21)]["version_after"] == 2
+    assert folio.find("items", U(21))["notes"] == NOTES_21                  # once, not doubled
+    assert [w["path"].rsplit("/", 1)[1] for w in puts(folio)] == [U(21), U(21), U(22), U(23)]
+    assert last_run(pilot)["counts"]["applied"] == 3
+
+
+def test_a_409_because_someone_made_the_same_change_is_already_done(pilot, folio, typed):
+    write(pilot, "preview", JOB)
+    fired = []
+
+    def the_same_change(key, rid):
+        if rid == U(21) and not fired:
+            fired.append(rid)
+            folio.edit(key, rid, lambda r: r.update(notes=[dict(n) for n in NOTES_21]))
+    folio.before_put = the_same_change
+    assert write(pilot, "apply", JOB) == 0
+    rows = {r["record_id"]: r for r in log_rows(pilot, last_run(pilot)["id"])}
+    assert rows[U(21)]["status"] == "unchanged" and "someone else saved the same change" in rows[U(21)]["message"]
+    assert folio.find("items", U(21))["notes"] == NOTES_21
+
+
+def test_a_lost_answer_that_cant_be_read_back_stays_unconfirmed(pilot, folio, typed, no_sleep, capsys):
+    """It was logged as failed, and a later run then skipped the record as changed, so the log never had it."""
+    write(pilot, "preview", JOB)
+    folio.drop_put = [True]                 # it21 is saved, and the answer never comes
+
+    def then_it_cant_be_read(key, rid):
+        if rid == U(21):
+            folio.forbid.add(f"/item-storage/items/{U(21)}")
+    folio.before_put = then_it_cant_be_read
+    assert write(pilot, "apply", JOB) == 0
+    out = capsys.readouterr().out
+    assert "Not confirmed:         1" in out and "Applied:               2" in out
+    folio.before_put = None
+    folio.forbid.clear()
+    assert log_rows(pilot, 2)[0]["status"] == "unconfirmed"
+    assert write(pilot, "apply", JOB) == 0
+    assert "Nothing to apply" in capsys.readouterr().out
+    assert log_rows(pilot, 2)[0]["status"] == "applied" and last_run(pilot)["counts"]["applied"] == 3
+    assert [w["path"].rsplit("/", 1)[1] for w in puts(folio)].count(U(21)) == 1

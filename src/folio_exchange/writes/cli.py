@@ -97,7 +97,7 @@ def confirm_by_name(name: str, lines: list[str]) -> bool:
 
 class _StopFlag:
     """Ctrl+C asks the run to stop after the record it's on, so nothing is left half done. A second Ctrl+C stops
-    at once."""
+    at once: a save that was out then is logged as unconfirmed, and the next write run reads that record back."""
 
     def __init__(self) -> None:
         self.asked = False
@@ -122,6 +122,18 @@ class _StopFlag:
             signal.signal(signal.SIGINT, self._old)
 
 
+def _settle(site: Site, engine):
+    """Under the write lock: read back the saves an earlier run couldn't confirm, and say what was found. The
+    client it signed in with, or None when there was nothing to check."""
+    if not engine.unsettled(site):
+        return None
+    client = account.client_for(site)
+    print("An earlier write run couldn't confirm every save. Read back now:")
+    for line in engine.settle(site, client):
+        print(f"  {line}")
+    return client
+
+
 def cmd_apply(site: Site, args) -> int:
     from . import engine
 
@@ -130,6 +142,7 @@ def cmd_apply(site: Site, args) -> int:
     account.require_enabled(site)
     try:
         with engine.locked(site):
+            client = _settle(site, engine)
             job, folder, plan, _prev, todo = engine.prepare(site, args.job)
             if not todo:
                 print(f"Every change in the newest preview of {job.name} ({folder.name}) is applied or already done. "
@@ -144,7 +157,7 @@ def cmd_apply(site: Site, args) -> int:
                      (f", the next {n:,} of {len(todo):,} still to apply." if n < len(todo) else ".")]
             if not confirm_by_name(job.name, lines):
                 return 1
-            client = account.client_for(site)
+            client = client or account.client_for(site)
             with _StopFlag() as stop:
                 result = engine.apply(site, job, folder, plan, client, limit=args.limit, stop=stop)
     except LockBusy:
@@ -160,10 +173,13 @@ def cmd_undo(site: Site, args) -> int:
     try:
         with engine.locked(site):
             run, changes, _undos = undo.load_run(site, args.run)
+            client = _settle(site, engine)
+            if client is not None:
+                run, changes, _undos = undo.load_run(site, args.run)
             if not changes:
                 print(f"Nothing of run {args.run} is left to undo.")
                 return 0
-            client = account.client_for(site)
+            client = client or account.client_for(site)
             plan = undo.prepare(site, args.run, client)
             n = plan.counts.get("change", 0)
             if not n:

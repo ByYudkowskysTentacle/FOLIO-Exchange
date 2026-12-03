@@ -54,3 +54,4 @@ writes:                                      # the write module (`folio-exchange
   secret: keyring                            # `folio-exchange secret set folio-write`; FOLIO_WRITE_PASSWORD wins
   max_per_second: 5                          # records changed a second
   preview_valid_hours: 24                    # how long a preview can be applied
+  check_permissions: true                    # stop early when FOLIO's list of the account's permissions falls short

@@ -392,6 +392,18 @@ def test_a_missing_permission_stops_the_preview_and_names_it(pilot, folio, capsy
     assert not [r for r in folio.requests if "/item-storage/items/" in r]
 
 
+def test_a_permission_folio_doesnt_list_can_be_let_through(pilot, folio, capsys):
+    """Regression: when FOLIO's list was incomplete, the check stopped every job and nothing could get past it."""
+    folio.self_permissions = ["inventory-storage.items.item.get", "inventory-storage.item-note-types.collection.get"]
+    assert main(["-s", str(pilot), "write", "preview", "legacy-history"]) == 1
+    assert "set writes.check_permissions: false in site.yaml" in capsys.readouterr().err
+    turn_on(pilot, check_permissions=False)
+    assert main(["-s", str(pilot), "write", "preview", "legacy-history"]) == 0
+    out = capsys.readouterr().out
+    assert "FOLIO doesn't list inventory-storage.items.item.put for the write account" in out
+    assert "stop the run at its first refusal" in out and "Will change:      3" in out
+
+
 def test_all_permissions_listed_as_plain_names_is_enough(pilot, folio):
     folio.self_permissions = ["inventory-storage.items.item.get", "inventory-storage.items.item.put",
                               "inventory-storage.item-note-types.collection.get"]
@@ -429,3 +441,13 @@ def test_refdata_names_used(pilot):
     job = load_job(s, "legacy-history")
     assert refdata.names_used(job, read_values(job)) == {
         "item_note_types": {"Legacy date added", "Legacy last checkout"}}
+
+
+def test_a_rows_line_is_where_it_starts_after_a_cell_that_runs_over_lines(pilot):
+    """Regression: rows were counted, not lines, so every row after a quoted cell with a line break was misnumbered."""
+    path = pilot / "write-jobs" / "inputs" / "legacy-history.csv"
+    path.write_text(f'item_id,date_added,last_checkout\n{U(21)},"1998-03-15\n",2019-11-02\n\n'
+                    f'{U(22)},2001-07-30,\n{U(22)},2001-07-30,\n', encoding="utf-8")
+    s = load_site(pilot)
+    with pytest.raises(JobError, match="line 6: item_id .* is on line 5 too"):
+        read_values(load_job(s, "legacy-history"))

@@ -24,7 +24,7 @@ from pathlib import Path
 from ..client import FolioError
 from ..config import Site
 from . import account, marc, ops, registry
-from .engine import DEFAULT_MAX_ERRORS, ApplyRefused, Pacer, Result, Worked, audit, run_loop, write_one
+from .engine import DEFAULT_MAX_ERRORS, ApplyRefused, Pacer, Result, Worked, audit, run_loop, settle, write_one
 from .log import WriteLog
 from .preview import require_permissions, stamp
 
@@ -88,9 +88,13 @@ def reverse(record: dict, steps: list[dict]) -> Worked:
                     left.append(f"the note {added.get('note')!r} isn't there any more")
                 else:
                     notes.pop(i)
+            there = list(notes)     # each note still there stands for one removed note like it, not for all
             for gone in d.get("removed") or []:
-                if not any(_same_note(n, gone) for n in notes):
+                i = next((i for i, n in enumerate(there) if _same_note(n, gone)), None)
+                if i is None:
                     notes.append(copy.deepcopy(gone))
+                else:
+                    there.pop(i)
             rec["notes"] = notes
         elif s["kind"] == "marc_field":
             note = marc.reverse(rec, d)
@@ -148,16 +152,19 @@ def load_run(site: Site, run_id: int) -> tuple[dict, list[dict], list[int]]:
 
 
 def prepare(site: Site, run_id: int, client, *, now: datetime | None = None) -> UndoPlan:
-    """Read each record the run changed and work out its reversal; write the undo's preview. Changes nothing."""
+    """Read each record the run changed and work out its reversal; write the undo's preview. Changes nothing in
+    FOLIO. Hold the write lock: a save an earlier run couldn't confirm is read back and logged first."""
     account.require_enabled(site)
     run, changes, _undos = load_run(site, run_id)
+    client.login()
+    if settle(site, client):
+        run, changes, _undos = load_run(site, run_id)
     record_type = changes[0]["record_type"] if changes else "item"
     t = registry.record_type(record_type)
     via_marc = any(s.get("kind") == "marc_field" for c in changes for s in c["operations"] or [])
-    client.login()
     require_permissions(client, sorted({t.read_permission} | (
         {registry.QUICKMARC_READ_PERMISSION, registry.QUICKMARC_WRITE_PERMISSION} if via_marc
-        else {t.write_permission})))
+        else {t.write_permission})), strict=bool(site.writes.get("check_permissions", True)))
     entries, counts = [], {}
     for c in changes:
         steps = c["operations"] or []
@@ -215,13 +222,14 @@ def apply(site: Site, plan: UndoPlan, client, *, stop: Callable[[], bool] = lamb
     todo = [e for e in plan.entries if e["outcome"] == "change"]
     run_id = plan.run["id"]
 
-    def one(entry: dict):
+    def one(entry: dict, sending):
         extra = {}
         if plan.via_marc:
-            extra = {"read": lambda: read(client, t, entry["id"], True), "put": lambda v: marc.put_view(client, v)}
+            extra = {"read": lambda: read(client, t, entry["id"], True), "put": lambda v: marc.put_view(client, v),
+                     "confirm": True}
         return write_one(client, t, entry["id"], entry["digest"], entry["fields"],
                          lambda rec: reverse(rec, entry["steps"]), pacer, done_status="undone",
-                         changed="changed since the undo's preview", **extra)
+                         changed="changed since the undo's preview", sending=sending, **extra)
 
     with WriteLog(site.writes_path) as wl:
         wl.fail_unfinished()

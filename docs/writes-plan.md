@@ -92,7 +92,7 @@ writes:
 - `password` and the like stay refused in files.
 - Every `write` command signs in with the account that will write, preview included, so preview also proves the account can read what it's about to change. The run record and the audit line name that account.
 - **Least privilege.** The docs name the exact capabilities a job needs, from `permissions_for(job)`. For the pilot: view and edit on item storage, and view on item note types.
-- **The capability check** runs before preview and before apply. It asks FOLIO what the write account may do and stops, naming what's missing, before any record is read. If FOLIO won't say (the field isn't there, or the call is refused), the run goes on, and the first 403 stops it and names the permission.
+- **The capability check** runs before preview and before apply. It asks FOLIO what the write account may do and stops, naming what's missing, before any record is read. If FOLIO won't say (the field isn't there, or the call is refused), the run goes on, and the first 403 stops it and names the permission. Since FOLIO's list may be incomplete, `writes.check_permissions: false` turns the stop into a sentence in the preview (added after the review of 3 December 2026).
 
 ### Write jobs
 

@@ -72,6 +72,24 @@ def touched(record: dict, fields: list[str]) -> dict:
     return out
 
 
+def same(a: dict | None, b: dict | None) -> bool:
+    """Whether two sets of touched fields hold the same. MARC fields compare on tag, indicators and content: what
+    quickMARC gives back has keys of its own (``isProtected``) that a field the module made doesn't."""
+    a, b = a or {}, b or {}
+    if set(a) != set(b):
+        return False
+    for f in a:
+        if f.startswith("marc:"):
+            from .marc import same_field
+
+            x, y = a[f] or [], b[f] or []
+            if len(x) != len(y) or not all(same_field(m, n) for m, n in zip(x, y, strict=True)):
+                return False
+        elif a[f] != b[f]:
+            return False
+    return True
+
+
 def digest(values: dict) -> str:
     """SHA-256 of the touched fields, as apply compares them with what the preview saw."""
     return hashlib.sha256(json.dumps(values, sort_keys=True, ensure_ascii=False,

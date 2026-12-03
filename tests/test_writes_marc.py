@@ -6,7 +6,7 @@ from writekit import U, write_job, write_values
 
 from folio_exchange.cli import main
 from folio_exchange.config import load_site
-from folio_exchange.writes import account, marc, preview, registry
+from folio_exchange.writes import account, engine, marc, preview, registry
 from folio_exchange.writes.job import Job, JobError, Operation, load_job
 
 MARC_SOURCE = U(392)            # the mock's "MARC" holdings source
@@ -213,6 +213,10 @@ def test_a_lost_answer_is_read_back_not_resent(wsite, folio, monkeypatch, no_sle
     assert write(wsite, "apply", "local-notes") == 0
     assert len(qm_puts(folio)) == 1
     assert tags(folio, U(1), "590") == ["$a Gift"]
+    # Regression: quickMARC gives the field back with a key the module didn't send, and the read-back compared
+    # whole fields, so a save that landed was logged as failed.
+    assert "isProtected" in folio.marc_views[U(1)]["fields"][6] and "isProtected" not in qm_puts(folio)[0]["body"][
+        "fields"][6]
     from folio_exchange.writes.log import WriteLog
 
     with WriteLog(load_site(wsite).writes_path) as wl:
@@ -231,6 +235,52 @@ def test_undo_takes_the_field_back_out_and_restores_what_was_replaced(wsite, fol
     assert [f["tag"] for f in folio.marc_views[U(1)]["fields"]][-2:] == ["949", "999"]
     assert len(qm_puts(folio)) == 2
     assert not [w for w in folio.writes if w["path"].startswith("/inventory/")]
+
+
+def changes(site, run: int) -> list[dict]:
+    from folio_exchange.writes.log import WriteLog
+
+    with WriteLog(load_site(site).writes_path) as wl:
+        return wl.changes(run)
+
+
+def test_a_save_quickmarc_only_accepted_is_read_back_until_it_shows(wsite, folio, monkeypatch):
+    """Regression: quickMARC's 202 was logged as applied. Before Trillium it only means the save was accepted."""
+    monkeypatch.setattr(engine, "CONFIRM_WAITS", (0, 0, 0))
+    run_job(wsite, monkeypatch, ADD_590, [["hrid", "note"], ["in00000000001", "Gift"]])
+    folio.marc_lag = 2                      # shows on the second read after the save
+    assert write(wsite, "apply", "local-notes") == 0
+    [row] = changes(wsite, 2)
+    assert row["status"] == "applied" and row["message"] is None
+    assert tags(folio, U(1), "590") == ["$a Gift"] and len(qm_puts(folio)) == 1
+
+
+def test_a_save_that_never_shows_is_unconfirmed_until_a_later_run_finds_it(wsite, folio, monkeypatch, capsys):
+    monkeypatch.setattr(engine, "CONFIRM_WAITS", (0, 0, 0))
+    run_job(wsite, monkeypatch, ADD_590, [["hrid", "note"], ["in00000000001", "Gift"]])
+    folio.marc_lag = 99
+    assert write(wsite, "apply", "local-notes") == 0
+    out = capsys.readouterr().out
+    assert "Not confirmed:         1" in out and "reads those records back" in out
+    [row] = changes(wsite, 2)
+    assert row["status"] == "unconfirmed" and "accepted the save" in row["message"]
+    assert tags(folio, U(1), "590") == []
+    folio.marc_lag, folio.marc_waiting[U(1)][0] = 0, 1          # quickMARC gets to it in the end
+    assert write(wsite, "apply", "local-notes") == 0
+    out = capsys.readouterr().out
+    assert "Read back now" in out and "Nothing to apply" in out
+    assert changes(wsite, 2)[0]["status"] == "applied" and len(qm_puts(folio)) == 1
+    assert write(wsite, "undo", "2") == 0 and tags(folio, U(1), "590") == []
+
+
+def test_undo_puts_back_every_one_of_several_identical_fields():
+    """Regression: one field came back where two alike had been removed."""
+    f = {"tag": "590", "indicators": ["\\", "\\"], "content": "$a Same"}
+    view = {"fields": [{"tag": "245", "content": "$a T"}, dict(f), dict(f)]}
+    outcome, _b, _a, detail, _w = marc.change({"tag": 590, "action": "remove"}, view, None)
+    assert outcome == "change" and len(view["fields"]) == 1
+    assert marc.reverse(view, detail) is None
+    assert [x["tag"] for x in view["fields"]] == ["245", "590", "590"]
 
 
 # ------------------------------------------------------------------ holdings

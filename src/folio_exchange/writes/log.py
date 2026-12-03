@@ -2,7 +2,9 @@
 
 - ``runs``: each preview, apply and undo (who, which account, the digests, counts and outcome);
 - ``changes``: each record a run looked at: the operations, before and after of the touched fields only, the
-  ``_version`` before and after, its status and a message.
+  ``_version`` before and after, its status and a message. A change is logged as ``unconfirmed`` just before its
+  save is sent and given its real status once FOLIO has answered, so a run cut off in between leaves a row the next
+  run reads back and settles (``engine.settle``).
 
 Undo depends on it, so it's never pruned, and the in-place updater copies it with the site. It never holds a
 secret, nor a whole record.
@@ -24,7 +26,7 @@ log = logging.getLogger(__name__)
 # writes.sqlite's format (SQLite's user_version), raised only for a change the version before can't read.
 FORMAT = 1
 KINDS = ("preview", "apply", "undo")
-STATUSES = ("planned", "applied", "skipped", "unchanged", "conflict", "failed", "undone")
+STATUSES = ("planned", "applied", "skipped", "unchanged", "conflict", "failed", "undone", "unconfirmed")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -156,15 +158,41 @@ class WriteLog:
     def add(self, run_id: int, record_type: str, record_id: str | None, status: str, *, line: int | None = None,
             key: str | None = None, operations: Any = None, before: Any = None, after: Any = None,
             version_before: int | None = None, version_after: int | None = None, message: str | None = None,
-            commit: bool = True) -> None:
+            commit: bool = True) -> int:
         assert status in STATUSES, status
-        self.db.execute(
+        cur = self.db.execute(
             "INSERT INTO changes(run, at, line, key, record_type, record_id, operations, before, after, "
             "version_before, version_after, status, message) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (run_id, _now(), line, key, record_type, record_id, _js(operations), _js(before), _js(after),
              version_before, version_after, status, message))
         if commit:
             self.db.commit()
+        return int(cur.lastrowid)
+
+    def settle(self, change_id: int, status: str, *, after: Any = None, version_after: int | None = None,
+               message: str | None = None) -> None:
+        """Give a change logged as ``unconfirmed`` the status it ended with."""
+        assert status in STATUSES, status
+        self.db.execute("UPDATE changes SET at=?, status=?, after=?, version_after=?, message=? WHERE id=?",
+                        (_now(), status, _js(after), version_after, message, change_id))
+        self.db.commit()
+
+    def unconfirmed(self, folio: str, tenant: str) -> list[dict]:
+        """The changes still ``unconfirmed`` in runs against this FOLIO, each with its run's kind and job."""
+        return self._rows("SELECT c.*, r.kind AS kind, r.job AS job FROM changes c JOIN runs r ON r.id = c.run "
+                          "WHERE c.status='unconfirmed' AND r.folio=? AND r.tenant=? ORDER BY c.id", (folio, tenant))
+
+    def move_count(self, run_id: int, was: str, now: str) -> None:
+        """A run's counts after one of its changes went from one status to another."""
+        run = self.run(run_id)
+        if run is None:
+            return
+        counts = dict(run["counts"] or {})
+        if counts.get(was):
+            counts[was] -= 1
+        counts[now] = counts.get(now, 0) + 1
+        self.db.execute("UPDATE runs SET counts=? WHERE id=?", (_js(counts), run_id))
+        self.db.commit()
 
     def commit(self) -> None:
         self.db.commit()
@@ -184,3 +212,18 @@ class WriteLog:
         rows = self.db.execute(f"SELECT record_id, status FROM changes WHERE run IN ({marks}) AND status IN "
                                f"({smarks})", (*run_ids, *statuses)).fetchall()
         return {r[0]: r[1] for r in rows}
+
+    def held(self, preview: int | None) -> dict[str, str]:
+        """Record ID -> status for the records the applies of a preview applied or found already done, leaving out
+        those an undo has since reversed: what a new apply of that preview doesn't do again."""
+        out: dict[str, str] = {}
+        if not preview:
+            return out
+        for run in self.runs_of(preview, "apply"):
+            done = self.done_in([run["id"]])
+            undos = [u["id"] for u in self.runs_of(run["id"], "undo")]
+            for record_id in self.done_in(undos, statuses=("undone", "unchanged")):
+                if done.get(record_id) == "applied":
+                    del done[record_id]
+            out.update(done)
+        return out

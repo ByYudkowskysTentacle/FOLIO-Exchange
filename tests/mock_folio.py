@@ -199,6 +199,7 @@ class MockFolio:
         self.writes: list[dict] = []      # {"method", "path", "body", "user"} of every write received
         self.fail_put: list[int] = []     # status codes to answer the next N PUTs with (nothing saved)
         self.drop_put: list[bool] = []    # drop the next N PUTs' connections, after saving (True) or not
+        self.late_put: list[int] = []     # status codes to answer the next N PUTs with after saving (a gateway's 503)
         self.before_put = None            # callable(key, record_id): another person's edit between read and write
         self.forbid: set[str] = set()     # path prefixes answered 403 (a permission the account lacks)
         self.self_permissions: list[str] | None = None    # /users-keycloak/_self's list; None: no list given
@@ -206,6 +207,9 @@ class MockFolio:
         # quickMARC (mod-quick-marc v8, Trillium): each record's editor view by its instance or holdings ID, made from
         # the SRS content on first read (or put here by a test). sourceVersion is the SRS generation.
         self.marc_views: dict[str, dict] = {}
+        # quickMARC before Trillium: a save is accepted (202) at once and shows on the Nth read after it.
+        self.marc_lag = 0
+        self.marc_waiting: dict[str, list] = {}     # external ID -> [reads left, the fields, the leader]
         handler = self._handler()
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
@@ -257,6 +261,13 @@ class MockFolio:
                 "leader": content["leader"], "fields": quickmarc_fields(content), "suppressDiscovery": False,
                 "updateInfo": {"recordState": "ACTUAL", "updateDate": "2026-01-01T00:00:00Z"}, "sourceVersion": 1}
         return self.marc_views[external_id]
+
+    def _save_marc(self, view: dict, fields: list[dict], leader: str | None) -> None:
+        """A quickMARC save lands. What quickMARC gives back carries ``isProtected`` on every field."""
+        view["fields"] = [{**copy.deepcopy(f), "isProtected": bool(f.get("isProtected"))} for f in fields]
+        view["leader"] = leader or view["leader"]
+        view["sourceVersion"] += 1
+        self.versions[view["externalId"]] = self.version(view["externalId"]) + 1
 
     def edit_marc(self, external_id: str, change) -> None:
         """Another person's save in quickMARC: ``change(view)`` edits it; the SRS generation and the inventory
@@ -367,6 +378,9 @@ class MockFolio:
                 if drop:
                     self.close_connection = True
                     return None
+                if mock.late_put:
+                    code = mock.late_put.pop(0)
+                    return self._text(code, f"mock gateway {code}", )
                 return self._send(204)
 
             def _quickmarc_put(self, rid, body):
@@ -397,10 +411,10 @@ class MockFolio:
                     if drop is False:
                         self.close_connection = True
                         return None
-                    view["fields"] = copy.deepcopy(body["fields"])
-                    view["leader"] = body.get("leader", view["leader"])
-                    view["sourceVersion"] += 1
-                    mock.versions[ext] = mock.version(ext) + 1
+                    if mock.marc_lag:
+                        mock.marc_waiting[ext] = [mock.marc_lag, copy.deepcopy(body["fields"]), body.get("leader")]
+                    else:
+                        mock._save_marc(view, body["fields"], body.get("leader"))
                 if drop:
                     self.close_connection = True
                     return None
@@ -459,6 +473,12 @@ class MockFolio:
                 if u.path == QUICKMARC:
                     with mock.lock:
                         view = mock.quickmarc_view(q.get("externalId", ""))
+                        waiting = mock.marc_waiting.get(q.get("externalId", ""))
+                        if view and waiting:
+                            waiting[0] -= 1
+                            if waiting[0] <= 0:
+                                mock._save_marc(view, waiting[1], waiting[2])
+                                del mock.marc_waiting[q["externalId"]]
                         view = copy.deepcopy(view) if view else None
                     if view is None:
                         return self._send(404, {"message": "Record not found"})

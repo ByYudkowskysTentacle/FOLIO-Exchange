@@ -32,7 +32,11 @@ MAX_WAIT = 120          # seconds; a longer Retry-After isn't believed
 
 
 class WriteConflict(FolioError):
-    """FOLIO answered 409: the record was saved by someone else since it was read (a stale or missing _version)."""
+    """FOLIO answered 409: the record was saved by someone else since it was read (a stale or missing _version).
+    ``resent`` is true when this save had been sent before and answered 429 or 503, so the first copy may be what
+    was saved."""
+
+    resent = False
 
 
 class WriteForbidden(FolioError):
@@ -60,6 +64,7 @@ class WriteClient(FolioClient):
         url = f"{self.base_url}/{path.lstrip('/')}"
         attempt = 0
         relogged = False
+        resent = False              # a write answered 429 or 503 is being sent again
         while True:
             wait: float | None = None
             try:
@@ -94,7 +99,9 @@ class WriteClient(FolioClient):
                     text = (resp.text or "")[:500]
                     where = f"{method} {path.split('?', 1)[0]}"
                     if resp.status_code == 409:
-                        raise WriteConflict(f"{where} -> 409: {text}", status=409)
+                        conflict = WriteConflict(f"{where} -> 409: {text}", status=409)
+                        conflict.resent = resent
+                        raise conflict
                     if resp.status_code == 403:
                         raise WriteForbidden(f"{where} -> 403: {text}", status=403)
                     if method != "GET" and resp.status_code >= 500 and resp.status_code != 503:
@@ -106,6 +113,7 @@ class WriteClient(FolioClient):
                     err = f"HTTP {resp.status_code}"
                     if resp.status_code in (429, 503):
                         wait = _retry_after(resp, attempt + 1)
+                        resent = resent or method != "GET"
             attempt += 1
             if attempt > self.max_retries:
                 raise FolioError(f"{method} {path.split('?', 1)[0]} failed after {self.max_retries} retries: {err}")

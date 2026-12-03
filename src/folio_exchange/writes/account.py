@@ -35,13 +35,12 @@ class AccountProblem(FxError):
 
 def separate(site: Site) -> bool:
     """Whether writes.username names an account of its own (not the feeds' account, in any letters)."""
-    user = str(site.writes.get("username") or "").strip()
-    return bool(user) and user.lower() != str(site.folio.get("username") or "").strip().lower()
+    return site.write_username() is not None
 
 
 def username(site: Site) -> str:
     """The FOLIO account that writes: writes.username when it's an account of its own, else the feeds' account."""
-    return str(site.writes["username"]).strip() if separate(site) else str(site.folio.get("username") or "")
+    return site.write_username() or str(site.folio.get("username") or "")
 
 
 def account(site: Site) -> str:

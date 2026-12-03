@@ -55,10 +55,14 @@ class Preview:
     records: list[dict]
     counts: dict[str, int]
     values: Values
-    unknown_permissions: bool = False
+    permissions_note: str | None = None     # why the write account's permissions aren't known to be enough
     plan: dict = field(default_factory=dict)
     run: int | None = None
     notice: str | None = None       # account.notice: the feeds' account writes
+
+    @property
+    def unknown_permissions(self) -> bool:
+        return self.permissions_note is not None
 
     def summary_lines(self) -> list[str]:
         c = self.counts
@@ -73,9 +77,8 @@ class Preview:
             lines.append(f"  Can't be matched: {unmatched:,} ({parts})")
         if c.get("refused"):
             lines.append(f"  Refused:          {c['refused']:,} (preview.csv says why)")
-        if self.unknown_permissions:
-            lines.append("FOLIO didn't say which permissions the write account has, so a missing one will stop the "
-                         "run at its first refusal.")
+        if self.permissions_note:
+            lines.append(self.permissions_note)
         lines.append(f"Nothing was changed in FOLIO. The preview (run {self.run}) is in {self.folder}")
         if c.get("change"):
             lines.append(f"To apply it: folio-exchange write apply {self.job.name}")
@@ -96,20 +99,35 @@ def run_folder(site: Site, job: Job, now: datetime) -> Path:
     return folder
 
 
-def check_permissions(client, job: Job) -> bool:
-    """Stop before reading records when FOLIO says the write account lacks a permission the job needs. True when
-    FOLIO wouldn't say (the run then stops at its first refusal)."""
-    return require_permissions(client, registry.permissions_for(job))
+FIRST_REFUSAL = "so a missing one will stop the run at its first refusal."
 
 
-def require_permissions(client, needed: list[str]) -> bool:
+def check_permissions(client, job: Job, *, strict: bool = True) -> str | None:
+    """Stop before reading records when FOLIO's list of the write account's permissions lacks one the job needs.
+    A sentence for the summary when the list doesn't settle it, else None (see ``require_permissions``)."""
+    return require_permissions(client, registry.permissions_for(job), strict=strict)
+
+
+def require_permissions(client, needed: list[str], *, strict: bool = True) -> str | None:
+    """AccountProblem when FOLIO lists what the write account may do and something needed isn't on the list.
+    FOLIO's list isn't the last word (FOLIO itself refuses what the account may not do), so with ``strict`` false
+    (``writes.check_permissions: false``) a miss is only said. Returns that sentence, or the one for a FOLIO that
+    wouldn't say; None when everything needed is listed."""
     have = account.granted(client)
+    if have is None:
+        return f"FOLIO didn't say which permissions the write account has, {FIRST_REFUSAL}"
     lacking = account.missing(needed, have)
-    if lacking:
+    if not lacking:
+        return None
+    if strict:
         listed = "\n".join(f"  - {p} (capability {registry.capability(p)})" for p in lacking)
-        raise account.AccountProblem(f"The write account {client.username} lacks what this needs. Ask the FOLIO "
-                                     f"administrator to add these to its role:\n{listed}")
-    return have is None
+        raise account.AccountProblem(
+            f"The write account {client.username} lacks what this needs, by FOLIO's own list. Ask the FOLIO "
+            f"administrator to add these to its role:\n{listed}\nIf the account does hold them, FOLIO's list is "
+            "incomplete: set writes.check_permissions: false in site.yaml and run this again. FOLIO still refuses "
+            "what the account may not do, and the run stops at the first refusal.")
+    return (f"FOLIO doesn't list {', '.join(lacking)} for the write account, and writes.check_permissions is "
+            f"false, {FIRST_REFUSAL}")
 
 
 def find_records(client, job: Job, values: Values, refs: Refs | None = None) -> list[Found]:
@@ -180,7 +198,7 @@ def run_preview(site: Site, job: Job, client, *, now: datetime | None = None) ->
     now = now or datetime.now(timezone.utc)
     values = read_values(job)
     client.login()
-    unknown = check_permissions(client, job)
+    unknown = check_permissions(client, job, strict=bool(site.writes.get("check_permissions", True)))
     refs = refdata.load(client, job.refdata_kinds())
     refdata.check(job, values, refs)
     found = find_records(client, job, values, refs)
