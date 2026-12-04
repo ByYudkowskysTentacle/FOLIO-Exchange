@@ -8,7 +8,7 @@ A library PC keeps whatever version was installed until someone runs the install
 
 ## Today
 
-- **Versions.** `__version__` in `src/folio_exchange/__init__.py` and `version` in `pyproject.toml` (0.2.0). `--version`, the app's sidebar and the page show `version_text()`, with the commit when pip recorded one.
+- **Versions.** `__version__` in `src/folio_exchange/__init__.py` and `version` in `pyproject.toml` (0.3.0 since 4 Dec 2026, for the first release that installs can update to). `--version`, the app's sidebar and the page show `version_text()`, with the commit when pip recorded one.
 - **Releases.** `v0.2.0` is a GitHub pre-release (tag on a30c2c1, 12 Nov 2026), with no files attached. Installs follow `main` by default until gate 1. `install.cmd -Ref v0.2.0` or `@v0.2.0` installs a tag. `tools/release.py` (2 Dec 2026) makes and checks the files a release needs for the in-place route (see the release checklist).
 - **Installing and updating.** `installer/install.ps1` builds a Python environment in `<install folder>\program` and downloads FOLIO-Exchange from GitHub as a zip. Run again, it updates in place, so the scheduled task's program path doesn't change. It already warns when a FOLIO-Exchange process is running from that folder. IT staff can use pip from the git URL.
 - **Not yet built.** The one-file installer (D5, PyInstaller and Inno Setup) and signing (D6, SignPath Foundation).
