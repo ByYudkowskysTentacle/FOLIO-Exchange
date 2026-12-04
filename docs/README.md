@@ -19,7 +19,7 @@
 - [Build design](design.md) – the v1 build contract: files, modules, the command line and tests.
 - [Wording guide](wording.md) – how text in the desktop app should read.
 - [Security policy](../SECURITY.md) – how to report a security problem privately.
-- [Release checklist](updates-plan.md#release-checklist) – how the maintainer makes a release that installs can update to, with [`tools/release.py`](../tools/release.py): `prepare` makes the source zip and `SHA256SUMS` from the tag, the maintainer signs them offline, and `verify` checks the signed folder with the app's own code before anything is attached.
+- [Release checklist](updates-plan.md#release-checklist) – how the maintainer makes a release that installs can update to, with [`tools/release.py`](../tools/release.py): `prepare` makes the source zip and `SHA256SUMS` from the tag, the maintainer signs `SHA256SUMS` offline as [Signing a release](updates-plan.md#signing-a-release) says (the offline computer, the backup, each step, and what to do if the key is lost or stolen), and `verify` checks the signed folder with the app's own code before anything is attached.
 
 ## Direction and status
 
