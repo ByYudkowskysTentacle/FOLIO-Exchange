@@ -86,8 +86,22 @@ def ask(prompt: str) -> str:
         return ""
 
 
+def terminal() -> bool:
+    """Whether a person can type here: standard input is a terminal, not a file or another program's output."""
+    try:
+        return bool(sys.stdin) and sys.stdin.isatty()
+    except (AttributeError, ValueError):       # no stdin, or a closed one
+        return False
+
+
 def confirm_by_name(name: str, lines: list[str]) -> bool:
+    """The typed confirmation of an apply or an undo. It must be typed by a person: input from a file or another
+    program is refused, so no script can write to FOLIO unattended (there's no --yes, by design)."""
     print("\n".join(lines))
+    if not terminal():
+        print("Nothing was changed. The job's name has to be typed at the keyboard, and this input comes from a file "
+              "or another program.")
+        return False
     typed = ask(f"Type the job's name ({name}) to go ahead, or press Enter to stop: ").strip()
     if typed != name:
         print("Nothing was changed.")

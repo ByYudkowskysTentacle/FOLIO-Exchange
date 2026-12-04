@@ -4,6 +4,7 @@ Only ``request()`` is overridden; logging in is inherited unchanged. A GET is re
 A PUT is never sent blind a second time: after a timeout or a dropped connection it raises ``WriteUncertain``, and
 the engine reads the record again to see whether the change landed. 429 and 503 wait as ``Retry-After`` says and
 send again (the record's ``_version`` makes a second copy of a PUT that did land a 409, never a second change).
+When those tries run out on a write, it raises ``WriteUncertain`` too: the first 503 may have come after FOLIO saved.
 A 401 signs in again once; a 403 raises ``WriteForbidden``, which stops a run; a 409 raises ``WriteConflict``.
 """
 from __future__ import annotations
@@ -44,7 +45,8 @@ class WriteForbidden(FolioError):
 
 
 class WriteUncertain(FolioError):
-    """A PUT timed out or its connection dropped, so whether FOLIO saved it isn't known. Never sent again blind."""
+    """A PUT timed out, its connection dropped, a gateway answered 5xx, or FOLIO stayed busy until the tries ran out,
+    so whether FOLIO saved it isn't known. Never sent again blind."""
 
 
 def _retry_after(resp, attempt: int) -> float:
@@ -116,7 +118,11 @@ class WriteClient(FolioClient):
                         resent = resent or method != "GET"
             attempt += 1
             if attempt > self.max_retries:
-                raise FolioError(f"{method} {path.split('?', 1)[0]} failed after {self.max_retries} retries: {err}")
+                where = f"{method} {path.split('?', 1)[0]}"
+                if resent:
+                    raise WriteUncertain(f"{where}: FOLIO was still busy after {self.max_retries} retries ({err}), "
+                                         "so it isn't known whether it was saved.")
+                raise FolioError(f"{where} failed after {self.max_retries} retries: {err}")
             wait = wait if wait is not None else min(60, 2 ** attempt)
             log.warning("%s %s failed (%s); retrying in %ss", method, path.split("?", 1)[0], err, wait)
             time.sleep(wait)

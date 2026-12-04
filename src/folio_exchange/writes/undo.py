@@ -89,12 +89,18 @@ def reverse(record: dict, steps: list[dict]) -> Worked:
                 else:
                     notes.pop(i)
             there = list(notes)     # each note still there stands for one removed note like it, not for all
-            for gone in d.get("removed") or []:
+            at = d.get("at") or []
+            back: list[tuple[int | None, dict]] = []
+            for j, gone in enumerate(d.get("removed") or []):
                 i = next((i for i, n in enumerate(there) if _same_note(n, gone)), None)
                 if i is None:
-                    notes.append(copy.deepcopy(gone))
+                    back.append((at[j] if j < len(at) else None, gone))
                 else:
                     there.pop(i)
+            # Back where each was, so the notes are in their old order (and an apply of the same preview again
+            # finds what it saw). Changes logged before "at" was kept go at the end.
+            for k, gone in sorted(back, key=lambda b: (b[0] is None, b[0] or 0)):
+                notes.insert(len(notes) if k is None else min(k, len(notes)), copy.deepcopy(gone))
             rec["notes"] = notes
         elif s["kind"] == "marc_field":
             note = marc.reverse(rec, d)
@@ -146,7 +152,8 @@ def load_run(site: Site, run_id: int) -> tuple[dict, list[dict], list[int]]:
             raise ApplyRefused(f"Run {run_id} wrote to {run['folio']} ({run['tenant']}), and this site connects to "
                                f"{site.folio['base_url']} ({site.folio['tenant']}).")
         undos = [r["id"] for r in wl.runs_of(run_id, "undo")]
-        done = wl.done_in(undos, statuses=("undone", "unchanged"))
+        # An undo whose save isn't confirmed yet may still land: not sent again until it's settled.
+        done = wl.done_in(undos, statuses=("undone", "unchanged", "unconfirmed"))
         changes = [c for c in wl.changes(run_id, "applied") if c["record_id"] not in done]
     return run, changes, undos
 

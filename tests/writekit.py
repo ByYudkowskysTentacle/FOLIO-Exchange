@@ -30,6 +30,21 @@ def wsite(site, monkeypatch):
     return turn_on(site)
 
 
+@pytest.fixture(autouse=True)
+def at_a_terminal(monkeypatch):
+    """The typed confirmation refuses input that isn't a terminal, and pytest's isn't: tests answer it by patching
+    input(), as a person at the keyboard. ``test_writes_apply`` checks the refusal with the real check."""
+    monkeypatch.setattr("folio_exchange.writes.cli.terminal", lambda: True)
+
+
+@pytest.fixture
+def settle_now(monkeypatch):
+    """No wait before an unconfirmed save that still shows the old values is taken as not saved."""
+    from datetime import timedelta
+
+    monkeypatch.setattr("folio_exchange.writes.engine.SETTLE_WAIT", timedelta(0))
+
+
 @pytest.fixture
 def no_sleep(monkeypatch):
     import time

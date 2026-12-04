@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from ..client import FolioError
+from ..client import FolioError, FolioUnreachable
 from ..config import Site
 from ..errors import FxError
 from ..lock import RunLock
@@ -47,6 +47,9 @@ DEFAULT_MAX_ERRORS = 10
 UNCONFIRMED = "unconfirmed"
 # After quickMARC's 202: the seconds to wait before each read of the record to see the change in it.
 CONFIRM_WAITS = (0.0, 1.0, 2.0)
+# How long after an unconfirmed save the record may still hold the old values before it's taken as not saved: a slow
+# FOLIO can finish a save well after its answer was lost.
+SETTLE_WAIT = timedelta(minutes=10)
 
 
 class ApplyRefused(FxError):
@@ -232,6 +235,9 @@ def write_one(client, t: RecordType, record_id: str, expected: str, fields: list
             if attempt == 1:
                 sent, resent = w, bool(getattr(exc, "resent", False))
                 continue
+            if getattr(exc, "resent", False):
+                # This save was sent twice (a 429 or 503 first), so the 409 may answer a copy of one that landed.
+                return _resent_conflict(read, fields, w, done_status)
             return "conflict", "saved by someone else twice while this run worked on it; skipped", None, None
         except WriteForbidden as exc:
             return "failed", f"403: {exc}", None, None
@@ -247,8 +253,9 @@ def write_one(client, t: RecordType, record_id: str, expected: str, fields: list
 
 
 def _landed(read: Callable[[], dict], fields: list[str], w: Worked, exc: Exception, done_status: str) -> Outcome:
-    """A write whose answer never came: read the record back to see whether it landed. When it can't be read
-    either, the change stays ``unconfirmed`` and the next run settles it."""
+    """A write whose answer never came: read the record back to see whether it landed. Still the old values doesn't
+    mean it never will: a slow FOLIO can finish the save just after. So it stays ``unconfirmed``, as it does when the
+    record can't be read, and the next run reads it back again (``settle``)."""
     try:
         rec = read()
     except FolioError:
@@ -257,8 +264,22 @@ def _landed(read: Callable[[], dict], fields: list[str], w: Worked, exc: Excepti
     if ops.same(now, w.after):
         return done_status, "saved (the answer was lost; read back to check)", rec.get("_version"), w.after
     if ops.same(now, w.before):
-        return "failed", "not saved (the answer was lost; read back to check)", None, None
+        return (UNCONFIRMED, "no answer, and the record still held the old values when read back; the next write "
+                             "run reads it again, in case FOLIO saved it late", None, w.after)
     return "failed", "the answer was lost and the record now holds something else; check it in FOLIO", None, None
+
+
+def _resent_conflict(read: Callable[[], dict], fields: list[str], w: Worked, done_status: str) -> Outcome:
+    """A 409 to a save that was sent twice: read the record back. When it holds the change, the first copy landed."""
+    try:
+        rec = read()
+    except FolioError as exc:
+        return UNCONFIRMED, f"409 to a second copy of the save, and the record couldn't be read back: {exc}", \
+            None, w.after
+    if ops.same(ops.touched(rec, fields), w.after):
+        return (done_status, "saved (FOLIO took the save, then answered 409 to a second copy of it; read back to "
+                             "check)", rec.get("_version"), w.after)
+    return "conflict", "saved by someone else twice while this run worked on it; skipped", None, None
 
 
 def _confirmed(read: Callable[[], dict], fields: list[str], w: Worked, done_status: str, pacer: Pacer) -> Outcome:
@@ -290,17 +311,37 @@ def unsettled(site: Site) -> bool:
         return bool(wl.unconfirmed(site.folio["base_url"], site.folio["tenant"]))
 
 
-def settle(site: Site, client) -> list[str]:
+def settle(site: Site, client, *, now: datetime | None = None) -> list[str]:
     """Read back each record whose save a run couldn't confirm (it was cut off, or FOLIO never showed the change)
-    and log what's there: applied or undone when the record holds the change, failed when it doesn't. One line for
-    each, for the person. Hold the write lock: a run in progress has such a row for the record it's saving."""
+    and log what's there: applied or undone when the record holds the change; failed, "not saved", when it still
+    holds the old values ``SETTLE_WAIT`` after the save, since a slow FOLIO can finish one late (before that, it
+    stays ``unconfirmed``). One line for each, for the person. A record that can't be read now (a 403, FOLIO busy)
+    stays ``unconfirmed`` too, and the run carries on. Until a row is settled no run sends that record's change again
+    (``WriteLog.held``, ``undo.load_run``), so nothing is sent blind. Signing in or reaching FOLIO failing still
+    stops it. Hold the write lock: a run in progress has such a row for the record it's saving."""
     if not unsettled(site):
         return []
+    now = now or datetime.now(timezone.utc)
     out = []
     client.login()
     with WriteLog(site.writes_path) as wl:
         for c in wl.unconfirmed(site.folio["base_url"], site.folio["tenant"]):
-            status, msg, version = _settled(client, c)
+            try:
+                status, msg, version = _settled(client, c)
+            except FolioUnreachable:
+                raise
+            except FolioError as exc:
+                out.append(f"Run {c['run']}, line {c['line']} ({c['key']}): couldn't be read back ({exc}). It stays "
+                           "unconfirmed, and the next write run tries again. Check the record in FOLIO.")
+                continue
+            if status == NOT_YET:
+                sure = _sent(c) + SETTLE_WAIT
+                if now < sure:
+                    out.append(f"Run {c['run']}, line {c['line']} ({c['key']}): not saved so far. It stays unconfirmed "
+                               f"in case FOLIO saves it late, and isn't sent again until a write run from "
+                               f"{sure.astimezone():%Y-%m-%d %H:%M} on reads it back.")
+                    continue
+                status = "failed"
             wl.settle(c["id"], status, after=c["after"] if status != "failed" else None, version_after=version,
                       message=msg)
             wl.move_count(c["run"], UNCONFIRMED, status)
@@ -330,8 +371,20 @@ def _settled(client, c: dict) -> tuple[str, str, int | None]:
         return ("undone" if c["kind"] == "undo" else "applied",
                 "saved (not confirmed at the time; read back by the next run)", rec.get("_version"))
     if ops.same(now, before):
-        return "failed", "not saved (not confirmed at the time; read back by the next run)", None
+        return NOT_YET, "not saved (not confirmed at the time; read back by the next run)", None
     return "failed", "not confirmed at the time, and the record now holds something else; check it in FOLIO", None
+
+
+NOT_YET = "not yet"         # _settled: the record still holds the old values
+
+
+def _sent(c: dict) -> datetime:
+    """When an unconfirmed change was last logged (just before its save went out, or when the run gave up on it)."""
+    try:
+        at = datetime.fromisoformat(c["at"])
+    except (TypeError, ValueError):
+        return datetime.min.replace(tzinfo=timezone.utc)
+    return at if at.tzinfo else at.replace(tzinfo=timezone.utc)
 
 
 IN_HAND = "the save that was being sent wasn't confirmed; the next write run reads that record back"

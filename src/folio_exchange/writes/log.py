@@ -215,12 +215,13 @@ class WriteLog:
 
     def held(self, preview: int | None) -> dict[str, str]:
         """Record ID -> status for the records the applies of a preview applied or found already done, leaving out
-        those an undo has since reversed: what a new apply of that preview doesn't do again."""
+        those an undo has since reversed, and those whose save isn't confirmed yet (it may still land): what a new
+        apply of that preview doesn't send again."""
         out: dict[str, str] = {}
         if not preview:
             return out
         for run in self.runs_of(preview, "apply"):
-            done = self.done_in([run["id"]])
+            done = self.done_in([run["id"]], statuses=("applied", "unchanged", "unconfirmed"))
             undos = [u["id"] for u in self.runs_of(run["id"], "undo")]
             for record_id in self.done_in(undos, statuses=("undone", "unchanged")):
                 if done.get(record_id) == "applied":

@@ -214,7 +214,7 @@ def _note(op: Operation, rec: dict, type_field: str, type_id: str, text: str | N
         rec["notes"] = [n for n in notes if not any(n is g for g in gone)]
         left = [n for n in of_type if not any(n is g for g in gone)]
         return Step(op, CHANGE, "notes", _show_notes(of_type), _show_notes(left),
-                    {"removed": copy.deepcopy(gone)})
+                    {"removed": copy.deepcopy(gone), "at": _places(notes, gone)})
     assert text is not None
     if op.settings.get("check") == "date" and not dates.legacy(text, None, op.settings.get("date_format")):
         raise _Refused(f"{text!r} isn't a date")
@@ -233,4 +233,9 @@ def _note(op: Operation, rec: dict, type_field: str, type_id: str, text: str | N
         return Step(op, DONE, "notes", _show_notes(of_type), _show_notes(of_type), why="already so")
     rec["notes"] = [n for n in notes if n.get(type_field) != type_id] + [note]
     return Step(op, CHANGE, "notes", _show_notes(of_type), _show_notes([note]),
-                {"added": note, "removed": copy.deepcopy(of_type)})
+                {"added": note, "removed": copy.deepcopy(of_type), "at": _places(notes, of_type)})
+
+
+def _places(items: list[dict], gone: list[dict]) -> list[int]:
+    """Where each of ``gone`` was in ``items``, so undo can put it back there (the note order is compared)."""
+    return [i for i, n in enumerate(items) if any(n is g for g in gone)]

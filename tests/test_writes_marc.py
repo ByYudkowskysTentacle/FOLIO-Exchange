@@ -325,11 +325,30 @@ def test_change_and_reverse_round_trip():
     outcome, _b, _a, detail, _w = marc.change({"tag": 590, "action": "replace"}, view, "Three")
     assert outcome == "change" and [f["content"] for f in view["fields"]] == ["$a T", "$a Three"]
     assert marc.reverse(view, detail) is None
-    assert sorted(f["content"] for f in view["fields"]) == sorted(f["content"] for f in start["fields"])
+    assert view == start                    # the same fields in the same order
     outcome, *_ = marc.change({"tag": "590", "action": "remove"}, view, "two")
     assert outcome == "done"                # content must match exactly (spaces aside), case and all
     outcome, *_ = marc.change({"tag": "590", "action": "remove"}, view, " Two ")
     assert outcome == "change" and [f["content"] for f in view["fields"]][-1] == "$a One"
+
+
+def test_reverse_puts_fields_back_where_they_were():
+    """Regression: undo put removed fields back in tag order, after the others of their tag, so a record's 590s
+    came back in a new order and an apply of the same preview again was skipped as changed since preview."""
+    import copy
+
+    def f(tag, text):
+        return {"tag": tag, "indicators": ["\\", "\\"], "content": f"$a {text}"}
+    view = {"fields": [f("001", "x"), f("590", "One"), f("500", "Out of order"), f("590", "Two"), f("590", "Three")]}
+    start = copy.deepcopy(view)
+    _o, _b, _a, detail, _w = marc.change({"tag": "590", "action": "remove"}, view, "Two")
+    assert marc.reverse(view, detail) is None and view == start
+    _o, _b, _a, detail, _w = marc.change({"tag": "590", "action": "replace"}, view, "Four")
+    assert marc.reverse(view, detail) is None
+    assert [x["content"] for x in view["fields"] if x["tag"] == "590"] == ["$a One", "$a Two", "$a Three"]
+    _o, _b, _a, detail, _w = marc.change({"tag": "590", "action": "remove"}, view, None)
+    assert marc.reverse(view, detail) is None
+    assert [x["content"] for x in view["fields"] if x["tag"] == "590"] == ["$a One", "$a Two", "$a Three"]
 
 
 def test_a_view_without_a_record_id_is_never_sent():

@@ -132,7 +132,7 @@ def test_notes_a_run_removed_come_back(pilot, folio, monkeypatch):
     write(pilot, "apply", "tidy")
     assert [n["note"] for n in folio.find("items", U(21))["notes"]] == ["c"]
     assert write(pilot, "undo", "2") == 0
-    assert sorted(n["note"] for n in folio.find("items", U(21))["notes"]) == ["a", "b"]
+    assert [n["note"] for n in folio.find("items", U(21))["notes"]] == ["a", "b"]
 
 
 def test_every_one_of_several_identical_notes_comes_back(pilot, folio, monkeypatch):
@@ -149,7 +149,31 @@ def test_every_one_of_several_identical_notes_comes_back(pilot, folio, monkeypat
     write(pilot, "apply", "tidy")
     assert [n["note"] for n in folio.find("items", U(21))["notes"]] == ["kept", "a"]
     assert write(pilot, "undo", "2") == 0
-    assert sorted(n["note"] for n in folio.find("items", U(21))["notes"]) == ["a", "a", "kept"]
+    assert folio.find("items", U(21))["notes"] == twice                # each back where it was
+
+
+@pytest.mark.parametrize("operation, cell", [("replace_note: {type: Legacy date added, from: text}", "c"),
+                                             ("remove_note: {type: Legacy date added, from: text}", "a")])
+def test_an_undone_run_can_be_applied_again(pilot, folio, monkeypatch, capsys, operation, cell):
+    """Regression: undo put removed notes back at the end, so the notes were the same in a new order, and an
+    apply of the same preview again skipped the record as changed since preview."""
+    monkeypatch.setattr("builtins.input", lambda prompt="": "tidy")
+    notes = [{"itemNoteTypeId": DATE_ADDED, "note": "a", "staffOnly": True},
+             {"itemNoteTypeId": LAST_CHECKOUT, "note": "kept"},
+             {"itemNoteTypeId": DATE_ADDED, "note": "b", "staffOnly": True}]
+    folio.edit("items", U(21), lambda r: r.update(notes=[dict(n) for n in notes]))
+    write_job(pilot, "job: tidy\nrecord_type: item\nmatch: {key: id, column: id}\ninput: {file: inputs/tidy.csv}\n"
+                     f"operations:\n  - {operation}\n")
+    write_values(pilot, [["id", "text"], [U(21), cell]], rel="inputs/tidy.csv")
+    write(pilot, "preview", "tidy")
+    assert write(pilot, "apply", "tidy") == 0
+    assert folio.find("items", U(21))["notes"] != notes
+    assert write(pilot, "undo", "2") == 0
+    assert folio.find("items", U(21))["notes"] == notes
+    capsys.readouterr()
+    assert write(pilot, "apply", "tidy") == 0
+    out = capsys.readouterr().out
+    assert "Applied:               1" in out and "Changed since preview" not in out
 
 
 def test_reverse_counts_the_notes_still_there():
@@ -157,6 +181,14 @@ def test_reverse_counts_the_notes_still_there():
     steps = [{"kind": "remove_note", "outcome": "change", "field": "notes", "detail": {"removed": [a, a, a]}}]
     w = undo.reverse({"notes": [dict(a)]}, steps)             # a person put one back already
     assert w.after == {"notes": [a, a, a]}
+
+
+def test_a_change_logged_without_places_still_comes_back():
+    a, b = ({"itemNoteTypeId": DATE_ADDED, "note": x, "staffOnly": True} for x in "ab")
+    steps = [{"kind": "remove_note", "outcome": "change", "field": "notes", "detail": {"removed": [a]}}]
+    assert undo.reverse({"notes": [dict(b)]}, steps).after == {"notes": [b, a]}
+    steps[0]["detail"]["at"] = [0]
+    assert undo.reverse({"notes": [dict(b)]}, steps).after == {"notes": [a, b]}
 
 
 # ------------------------------------------------------------------ what undo refuses

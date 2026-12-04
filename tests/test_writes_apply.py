@@ -14,6 +14,7 @@ from folio_exchange.config import load_site
 from folio_exchange.errors import NewerData
 from folio_exchange.history import History
 from folio_exchange.writes import engine
+from folio_exchange.writes.cli import terminal as REAL_TERMINAL  # before writekit's at_a_terminal patches it
 from folio_exchange.writes.log import FORMAT, WriteLog
 
 JOB = "legacy-history"
@@ -100,6 +101,31 @@ def test_there_is_no_yes_flag(pilot, typed):
     with pytest.raises(SystemExit) as done:
         write(pilot, "apply", JOB, "--yes")
     assert done.value.code == 1
+
+
+def test_the_confirmation_must_be_typed_at_a_terminal(pilot, folio, monkeypatch, capsys):
+    """Regression: the job's name could come from a pipe (`echo legacy-history | folio-exchange write apply ...`),
+    so a script could apply a run, or undo one, unattended."""
+    import io
+
+    from folio_exchange.writes import cli as wcli
+
+    monkeypatch.setattr(wcli, "terminal", REAL_TERMINAL)
+    monkeypatch.setattr("sys.stdin", io.StringIO(JOB + "\n"))
+    assert REAL_TERMINAL() is False
+    write(pilot, "preview", JOB)
+    capsys.readouterr()
+    assert write(pilot, "apply", JOB) == 1
+    assert "has to be typed at the keyboard" in capsys.readouterr().out and puts(folio) == []
+    monkeypatch.setattr(wcli, "terminal", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda prompt="": JOB)
+    assert write(pilot, "apply", JOB) == 0 and len(puts(folio)) == 3
+    monkeypatch.setattr(wcli, "terminal", REAL_TERMINAL)
+    capsys.readouterr()
+    assert write(pilot, "undo", "2") == 1
+    assert "has to be typed at the keyboard" in capsys.readouterr().out and len(puts(folio)) == 3
+    monkeypatch.setattr("sys.stdin", None)
+    assert REAL_TERMINAL() is False
 
 
 # ------------------------------------------------------------------ what apply refuses
@@ -212,17 +238,47 @@ def test_two_saves_in_between_skip_the_record_as_a_conflict(pilot, folio, typed,
 
 
 # ------------------------------------------------------------------ lost answers, failures and the stop limits
-def test_a_lost_answer_is_read_back_never_sent_again(pilot, folio, typed):
+def test_a_lost_answer_is_read_back_never_sent_again(pilot, folio, typed, monkeypatch, capsys):
     write(pilot, "preview", JOB)
     folio.drop_put = [True, False]          # it21 saved but unanswered; it22 dropped before saving
     assert write(pilot, "apply", JOB) == 0
     rows = {r["record_id"]: r for r in log_rows(pilot, last_run(pilot)["id"])}
     assert rows[U(21)]["status"] == "applied" and "read back" in rows[U(21)]["message"]
-    assert rows[U(22)]["status"] == "failed" and "not saved" in rows[U(22)]["message"]
+    # Still the old values when read back: not "not saved" yet, since a slow FOLIO can finish the save after.
+    assert rows[U(22)]["status"] == "unconfirmed" and "in case FOLIO saved it late" in rows[U(22)]["message"]
     assert [w["path"].rsplit("/", 1)[1] for w in puts(folio)] == [U(21), U(22), U(23)]   # each sent once
-    assert write(pilot, "apply", JOB) == 0                                   # resume: it22 only
+    capsys.readouterr()
+    # Run 3, at once: it22 still shows the old values, so it stays unconfirmed, and isn't sent again.
+    assert write(pilot, "apply", JOB) == 0
+    out = capsys.readouterr().out
+    assert "not saved so far. It stays unconfirmed in case FOLIO saves it late" in out and "Nothing to apply" in out
+    assert {r["record_id"]: r for r in log_rows(pilot, 2)}[U(22)]["status"] == "unconfirmed"
+    assert len(puts(folio)) == 3
+    # Ten minutes on (engine.SETTLE_WAIT): not saved, so the next apply sends it.
+    monkeypatch.setattr(engine, "SETTLE_WAIT", timedelta(0))
+    assert write(pilot, "apply", JOB) == 0
+    assert {r["record_id"]: r for r in log_rows(pilot, 2)}[U(22)]["status"] == "failed"
     assert [w["path"].rsplit("/", 1)[1] for w in puts(folio)][-1] == U(22)
     assert len(puts(folio)) == 4 and folio.find("items", U(22))["notes"]
+    assert {r["record_id"]: r for r in log_rows(pilot, last_run(pilot)["id"])}[U(22)]["status"] == "applied"
+
+
+def test_settle_waits_before_it_calls_a_save_not_saved(pilot, folio, typed, no_sleep):
+    """A save still showing the old values just after it was sent may land yet: settle leaves it unconfirmed until
+    SETTLE_WAIT has passed, and only then logs it failed."""
+    site = load_site(pilot)
+    write(pilot, "preview", JOB)
+    folio.drop_put = [False]                # it21 dropped before saving
+    write(pilot, "apply", JOB)
+    [row] = [r for r in log_rows(pilot, 2) if r["record_id"] == U(21)]
+    sent = datetime.fromisoformat(row["at"])
+    client = engine.account.client_for(site)
+    with engine.locked(site):
+        lines = engine.settle(site, client, now=sent + timedelta(minutes=9))
+        assert "not saved so far" in lines[0] and log_rows(pilot, 2)[0]["status"] == "unconfirmed"
+        lines = engine.settle(site, client, now=sent + timedelta(minutes=10))
+        assert "not saved (not confirmed at the time" in lines[0]
+    assert {r["record_id"]: r for r in log_rows(pilot, 2)}[U(21)]["status"] == "failed"
 
 
 def test_errors_stop_at_max_errors(pilot, folio, typed, capsys):
@@ -450,7 +506,8 @@ def cut_off_the_next_save(monkeypatch, after_saving: bool) -> None:
 
 
 @pytest.mark.parametrize("saved", [True, False])
-def test_a_save_cut_off_is_in_the_log_and_the_next_run_settles_it(pilot, folio, typed, monkeypatch, capsys, saved):
+def test_a_save_cut_off_is_in_the_log_and_the_next_run_settles_it(pilot, folio, typed, monkeypatch, capsys, saved,
+                                                                   settle_now):
     """Regression: a change was logged only after FOLIO answered, so one cut off in between was in FOLIO and not
     in the log, where undo couldn't find it."""
     write(pilot, "preview", JOB)
@@ -500,6 +557,107 @@ def test_a_409_to_the_second_copy_of_a_save_that_landed_is_applied(pilot, folio,
     assert folio.find("items", U(21))["notes"] == NOTES_21                  # once, not doubled
     assert [w["path"].rsplit("/", 1)[1] for w in puts(folio)] == [U(21), U(21), U(22), U(23)]
     assert last_run(pilot)["counts"]["applied"] == 3
+
+
+def test_a_save_that_lands_after_its_read_back_is_found_by_the_next_run(pilot, folio, typed, monkeypatch, capsys):
+    """Regression: a lost answer read back at once still showed the old values and was logged failed, "not saved",
+    for good. FOLIO then finished the save; every later apply skipped the record as changed, and undo missed it."""
+    from folio_exchange.writes.client import WriteClient, WriteUncertain
+
+    write(pilot, "preview", JOB)
+    real, held = WriteClient.request, {}
+
+    def request(self, method, path, **kw):
+        if method == "PUT" and "sent" not in held:
+            held["sent"] = (path, kw)                               # FOLIO has it, and is slow
+            raise WriteUncertain("PUT: no answer from FOLIO (ReadTimeout)")
+        out = real(self, method, path, **kw)
+        if method == "GET" and held.get("sent") and "landed" not in held and path == held["sent"][0]:
+            held["landed"] = True
+            real(self, "PUT", held["sent"][0], **held["sent"][1])   # ...and saves it just after the read-back
+        return out
+    monkeypatch.setattr(WriteClient, "request", request)
+    assert write(pilot, "apply", JOB) == 0
+    assert folio.find("items", U(21))["notes"] == NOTES_21
+    assert {r["record_id"]: r for r in log_rows(pilot, 2)}[U(21)]["status"] == "unconfirmed"
+    capsys.readouterr()
+    assert write(pilot, "apply", JOB) == 0                          # run 3 reads it back first
+    assert "Nothing to apply" in capsys.readouterr().out
+    assert {r["record_id"]: r for r in log_rows(pilot, 2)}[U(21)]["status"] == "applied"
+    assert write(pilot, "undo", "2") == 0
+    assert not folio.find("items", U(21)).get("notes")              # undo reaches it
+
+
+def test_a_409_to_a_copy_of_the_second_try_is_read_back(pilot, folio, typed, no_sleep):
+    """Regression: a real 409, then the second try saved, a gateway answered 503 and the copy got 409. Only a
+    first try's 409 was read back, so the change was in FOLIO and logged as a conflict, skipped."""
+    write(pilot, "preview", JOB)
+    fired = []
+
+    def someone_saves_once(key, rid):
+        if rid == U(21) and not fired:
+            fired.append(rid)
+            folio.edit(key, rid, lambda r: r.update(volume="v.8"))
+            folio.late_put = [503]                                  # the next save that lands is answered 503
+    folio.before_put = someone_saves_once
+    assert write(pilot, "apply", JOB) == 0
+    row = {r["record_id"]: r for r in log_rows(pilot, 2)}[U(21)]
+    assert row["status"] == "applied" and "409 to a second copy" in row["message"]
+    assert folio.find("items", U(21))["notes"] == NOTES_21 and folio.find("items", U(21))["volume"] == "v.8"
+
+
+def test_busy_answers_until_the_tries_run_out_are_read_back(pilot, folio, typed, no_sleep):
+    """Regression: a save landed, a gateway answered 503, and every copy sent again got 503 too. The client then
+    raised a plain error and the change was logged failed, with no read-back, though it was in FOLIO."""
+    write(pilot, "preview", JOB)
+    fired = []
+
+    def then_the_gateway_stays_busy(key, rid):
+        if rid == U(21) and not fired:
+            fired.append(rid)
+            folio.late_put = [503]
+            folio.fail_put = [503] * load_site(pilot).folio["max_retries"]
+    folio.before_put = then_the_gateway_stays_busy
+    assert write(pilot, "apply", JOB) == 0
+    row = {r["record_id"]: r for r in log_rows(pilot, 2)}[U(21)]
+    assert row["status"] == "applied" and "read back" in row["message"]
+    assert folio.find("items", U(21))["notes"] == NOTES_21
+    assert last_run(pilot)["counts"]["applied"] == 3
+
+
+def test_a_busy_gateway_that_never_saved_is_unconfirmed_not_failed(pilot, folio, typed, no_sleep, settle_now):
+    write(pilot, "preview", JOB)
+    folio.fail_put = [503] * (load_site(pilot).folio["max_retries"] + 1)
+    assert write(pilot, "apply", JOB) == 0
+    row = {r["record_id"]: r for r in log_rows(pilot, 2)}[U(21)]
+    assert row["status"] == "unconfirmed" and "still held the old values" in row["message"]
+    assert write(pilot, "apply", JOB) == 0                          # read back: not saved, so it's sent now
+    assert {r["record_id"]: r for r in log_rows(pilot, 2)}[U(21)]["status"] == "failed"
+    assert folio.find("items", U(21))["notes"] == NOTES_21
+
+
+def test_an_unconfirmed_record_that_cant_be_read_doesnt_stop_other_writes(pilot, folio, typed, no_sleep, capsys):
+    """Regression: settle re-raised anything but a 404, so one unconfirmed record answering 403 stopped every
+    write apply and write undo on the site with a bare "GET ... -> 403"."""
+    write(pilot, "preview", JOB)
+    folio.drop_put = [True]
+
+    def then_it_cant_be_read(key, rid):
+        if rid == U(21):
+            folio.forbid.add(f"/item-storage/items/{U(21)}")
+    folio.before_put = then_it_cant_be_read
+    assert write(pilot, "apply", JOB) == 0
+    folio.before_put = None
+    capsys.readouterr()
+    assert write(pilot, "undo", "2") == 0
+    out = capsys.readouterr().out
+    assert "couldn't be read back" in out and "stays unconfirmed" in out and "Check the record in FOLIO" in out
+    assert "Undone:                2" in out
+    assert {r["record_id"]: r for r in log_rows(pilot, 2)}[U(21)]["status"] == "unconfirmed"
+    folio.forbid.clear()
+    assert write(pilot, "undo", "2") == 0                           # readable again: settled, then undone
+    assert {r["record_id"]: r for r in log_rows(pilot, 2)}[U(21)]["status"] == "applied"
+    assert not folio.find("items", U(21)).get("notes")
 
 
 def test_a_409_because_someone_made_the_same_change_is_already_done(pilot, folio, typed):

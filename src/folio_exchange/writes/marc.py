@@ -116,7 +116,8 @@ def change(settings: dict, view: dict, text: str | None) -> tuple[str, str, str,
             return "done", show(of_tag), show(of_tag), {}, "no such field"
         view["fields"] = [f for f in fields if not any(f is g for g in gone)]
         left = [f for f in of_tag if not any(f is g for g in gone)]
-        return "change", show(of_tag), show(left), {"removed": copy.deepcopy(gone)}, ""
+        at = [k for k, f in enumerate(of_tag) if any(f is g for g in gone)]
+        return "change", show(of_tag), show(left), {"removed": copy.deepcopy(gone), "at": at}, ""
     assert text is not None
     new = field_for(settings, text)
     if action == "add":
@@ -128,7 +129,8 @@ def change(settings: dict, view: dict, text: str | None) -> tuple[str, str, str,
         return "done", show(of_tag), show(of_tag), {}, "already so"
     kept = [f for f in fields if f.get("tag") != tag]
     view["fields"] = insert_field(kept, new)
-    return "change", show(of_tag), show([new]), {"added": new, "removed": copy.deepcopy(of_tag)}, ""
+    return ("change", show(of_tag), show([new]),
+            {"added": new, "removed": copy.deepcopy(of_tag), "at": list(range(len(of_tag)))}, "")
 
 
 def reverse(view: dict, detail: dict) -> str | None:
@@ -136,21 +138,40 @@ def reverse(view: dict, detail: dict) -> str | None:
     fields = list(view.get("fields") or [])
     note = None
     added = detail.get("added")
+    popped: int | None = None       # where the added field was
     if added:
         i = next((i for i, f in enumerate(fields) if same_field(f, added)), None)
         if i is None:
             note = f"the {added['tag']} field {added['content']!r} isn't there any more"
         else:
             fields.pop(i)
+            popped = i
     there = list(fields)            # each field still there stands for one removed field like it, not for all
-    for gone in detail.get("removed") or []:
+    at = detail.get("at") or []
+    for j, gone in enumerate(detail.get("removed") or []):
         i = next((i for i, f in enumerate(there) if same_field(f, gone)), None)
         if i is None:
-            fields = insert_field(fields, gone)
+            fields = put_back(fields, gone, at[j] if j < len(at) else None, popped)
         else:
             there.pop(i)
     view["fields"] = fields
     return note
+
+
+def put_back(fields: list[dict], field: dict, k: int | None, popped: int | None = None) -> list[dict]:
+    """``fields`` with a removed ``field`` back as the ``k``-th field of its tag, where it was (the order of a tag's
+    fields is compared). With none of its tag left, where the field that replaced it was, or else in tag order.
+    Changes logged before ``at`` was kept have no ``k``: those go in tag order."""
+    same = [i for i, f in enumerate(fields) if f.get("tag") == field["tag"]]
+    if k is None or not same:
+        if k is not None and popped is not None:
+            out = list(fields)
+            out.insert(min(popped, len(out)), copy.deepcopy(field))
+            return out
+        return insert_field(fields, field)
+    out = list(fields)
+    out.insert(same[k] if k < len(same) else same[-1] + 1, copy.deepcopy(field))
+    return out
 
 
 # ------------------------------------------------------------------ reading and saving through quickMARC

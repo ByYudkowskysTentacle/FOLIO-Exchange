@@ -126,7 +126,7 @@ folio-exchange write preview legacy-history
 
 It says how many records will change, how many are already done and how many can't be matched, and writes the details to `write-runs/legacy-history/<date-time>/`. Open `preview.csv` in a spreadsheet: one row per row of your file, with what will change, before and after, or why nothing will.
 
-**Apply** applies the newest preview, after you type the job's name:
+**Apply** applies the newest preview, after you type the job's name (at the keyboard; apply and undo won't take it from a file or a script):
 
 ```
 folio-exchange write apply legacy-history --limit 10
@@ -138,7 +138,7 @@ Apply won't use a preview when the job file, the values file, the FOLIO address 
 
 For each record, apply reads it again first. A record someone changed since the preview is skipped, never overwritten. If someone saves it in the moment between, apply reads it again and tries once more, then skips it. The run stops after `max_errors` failures, after five failures in a row, at the first refusal from FOLIO, or when you press Ctrl+C (it finishes the record in hand first; a second Ctrl+C stops at once). Run the same command again to try the records that didn't save; preview again to include the ones that changed. Only one write run at a time works on a site; feeds keep running meanwhile.
 
-Each change is written to the log just before it's sent to FOLIO. If a run is cut off in the middle of a save (the computer shuts down, or you press Ctrl+C twice), or FOLIO never confirms one, the log shows that change as `unconfirmed`. The next `write apply` or `write undo` reads that record back first and says what it found: saved, or not saved. You don't need to do anything else.
+Each change is written to the log just before it's sent to FOLIO. If a run is cut off in the middle of a save (the computer shuts down, or you press Ctrl+C twice), or FOLIO never confirms one, the log shows that change as `unconfirmed`. A save whose answer was lost and that hadn't shown when apply read the record back stays `unconfirmed` too, since a slow FOLIO can finish it a moment later. The next `write apply` or `write undo` reads that record back first and says what it found: saved, or not saved. A save that hasn't shown is only taken as not saved 10 minutes after it was sent, and isn't sent again before then. You don't need to do anything else. If the record can't be read then (FOLIO refuses it, or is busy), it says so and stays `unconfirmed` until a later run can read it; the run carries on with the other records. Check that record in FOLIO.
 
 **Undo** reverses one apply run's own changes:
 
@@ -147,7 +147,7 @@ folio-exchange write log
 folio-exchange write undo 12
 ```
 
-It shows a preview of what it will change back, then asks for the job's name. Notes the run added are removed, notes it removed come back (every one, when several read the same), a MARC field the run added comes out and the ones it removed or replaced come back, and a field goes back to its old value only if it still holds the run's value. Anything someone changed since is left as it is, and the preview says so. An apply done in two parts (`--limit`, then the rest) is two runs, each undone on its own.
+It shows a preview of what it will change back, then asks for the job's name. Notes the run added are removed, notes it removed come back where they were (every one, when several read the same), a MARC field the run added comes out and the ones it removed or replaced come back in their old order, and a field goes back to its old value only if it still holds the run's value. Anything someone changed since is left as it is, and the preview says so. An apply done in two parts (`--limit`, then the rest) is two runs, each undone on its own.
 
 ## The log
 
@@ -182,6 +182,6 @@ legacy:
 - Delete a record, create one, or create reference data.
 - Change a MARC field other than a local one (500 to 599, 900 to 998), or change MARC anywhere but through quickMARC.
 - Read or write user or patron data.
-- Apply anything without a preview and your typed confirmation; there's no `--yes`.
+- Apply anything without a preview and your typed confirmation; there's no `--yes`, and the job's name has to be typed at the keyboard, not sent from a file or a script.
 - Send a change a second time without reading the record first.
 - Keep a password anywhere but the system keyring or the environment.
