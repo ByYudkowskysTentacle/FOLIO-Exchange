@@ -15,7 +15,7 @@ options:
 
 legacy:                          # item note type names from Settings > Inventory, for migrated values
   circ_count_note_type: null     # e.g. "Legacy circ count"; added to the loan count
-  created_date_note_type: null
+  created_date_note_type: null   # one name, or a list read in order: [Legacy date added, Migrated date]
   last_circ_date_note_type: null
 
 checks:

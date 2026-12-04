@@ -7,7 +7,7 @@ FOLIO-Exchange lets a library set up, test and run scheduled exports from [FOLIO
 ![Every feed runs one pipeline; only the recipe changes](docs/images/architecture.png)
 
 - **FOLIO on Eureka is the target.** Okapi-based FOLIO works where the same code serves both; nothing is built for Okapi alone.
-- **Read-only, and no patron data.** The FOLIO client sends only read requests, plus its login, to a fixed list of inventory, loan, MARC and reference-data paths. User and patron paths are refused before any request is sent, a loan's borrower is dropped as the record arrives, and a recipe that asks for patron data is refused.
+- **Feeds only read, and no patron data.** A separate write module, off unless a library turns it on, is being built as the one part that changes records in FOLIO ([plan](docs/writes-plan.md)). The feeds' FOLIO client sends only read requests, plus its login, to a fixed list of inventory, loan, MARC and reference-data paths. User and patron paths are refused before any request is sent, a loan's borrower is dropped as the record arrives, and a recipe that asks for patron data is refused.
 - **No passwords in files.** Passwords live in the system keyring (Windows Credential Manager) or in environment variables. The one exception is an SFTP private key, too large for Credential Manager, which is a file only your Windows user can read.
 - **Nothing reaches a vendor unchecked.** The first delivery to a destination waits for a person to release it, and so does the first after a change to the files' layout or the recipe's major version, or from a different FOLIO. A sudden drop in items, or rows missing values the vendor needs, stops the delivery until someone looks.
 

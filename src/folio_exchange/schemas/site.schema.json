@@ -274,6 +274,43 @@
           }
         }
       }
+    },
+    "writes": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The write module: off until enabled. An account of its own for writing is recommended; without one, the feeds' account writes. Feeds never use it.",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "The toggle: every write command stops while this is false"
+        },
+        "username": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The FOLIO account the write module signs in with (recommended). Left out, or the same as folio.username, the feeds' account writes, and every write command says so."
+        },
+        "secret": {
+          "type": "string",
+          "pattern": "^(keyring|env:[A-Za-z_][A-Za-z0-9_]*)$",
+          "description": "keyring or env:NAME; FOLIO_WRITE_PASSWORD, when set, always wins"
+        },
+        "max_per_second": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 50
+        },
+        "preview_valid_hours": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 168
+        },
+        "check_permissions": {
+          "type": "boolean",
+          "description": "Stop a write run before it reads any record when FOLIO's list of the write account's permissions lacks one the job needs. False only says so; FOLIO still refuses what the account may not do."
+        }
+      }
     }
   },
   "description": "FOLIO-Exchange site settings: site.yaml"

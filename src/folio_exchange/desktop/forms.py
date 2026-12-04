@@ -9,6 +9,8 @@ taken (``take``), whatever happens next.
 """
 from __future__ import annotations
 
+from typing import Any
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QAccessible, QAccessibleEvent
 from PySide6.QtWidgets import (
@@ -322,14 +324,28 @@ class LegacyFields(QWidget):
             box.setAccessibleName(f"{prefix}: {model.setting_name(key)}")
             self.boxes[key] = box
             self.rows.add(f"{model.setting_name(key)}:", box, model.LEGACY_HELP[key])
+            if key == "created_date_note_type":
+                # A second note type for the date added, read when an item has no date in the first.
+                self.also = QComboBox()
+                self.also.setAccessibleName(f"{prefix}: {model.setting_name(model.CREATED_ALSO)}")
+                self.rows.add(f"{model.setting_name(model.CREATED_ALSO)}:", self.also,
+                              model.LEGACY_HELP[model.CREATED_ALSO])
+        self.extra: list[str] = []          # more note types for the date added, from the file: kept as they are
         self.date_format = edit(f"{prefix}: {model.setting_name('date_format')}",
                                 placeholder="e.g. Migrated %Y-%m-%d")
         self.rows.add(f"{model.setting_name('date_format')}:", self.date_format, model.LEGACY_HELP["date_format"])
 
     def set_values(self, legacy: dict, types: list[str] | None) -> None:
         self.rows.clear()
-        for key, box in self.boxes.items():
-            current = (legacy or {}).get(key) or ""
+        created = model.note_type_names((legacy or {}).get("created_date_note_type"))
+        self.extra = created[2:]
+        for key, box in [*self.boxes.items(), (model.CREATED_ALSO, self.also)]:
+            if key == "created_date_note_type":
+                current = created[0] if created else ""
+            elif key == model.CREATED_ALSO:
+                current = created[1] if len(created) > 1 else ""
+            else:
+                current = (legacy or {}).get(key) or ""
             box.clear()
             box.setEditable(types is None)          # FOLIO's list could not be read: type the name
             if box.isEditable():
@@ -344,11 +360,15 @@ class LegacyFields(QWidget):
                 box.setEditText(current)
         self.date_format.setText((legacy or {}).get("date_format") or "")
 
-    def value(self) -> dict[str, str | None]:
-        out: dict[str, str | None] = {}
-        for key, box in self.boxes.items():
-            text = box.currentText().strip() if box.isEditable() else str(box.currentData() or "")
-            out[key] = None if text in ("", "None") else text
+    @staticmethod
+    def _chosen(box: QComboBox) -> str | None:
+        text = box.currentText().strip() if box.isEditable() else str(box.currentData() or "")
+        return None if text in ("", "None") else text
+
+    def value(self) -> dict[str, Any]:
+        out: dict[str, Any] = {key: self._chosen(box) for key, box in self.boxes.items()}
+        created = [n for n in (out["created_date_note_type"], self._chosen(self.also), *self.extra) if n]
+        out["created_date_note_type"] = setupops.note_type_list(created) if created else None
         out["date_format"] = self.date_format.text().strip() or None
         return out
 

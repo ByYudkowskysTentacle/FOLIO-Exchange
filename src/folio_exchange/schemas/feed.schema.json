@@ -84,9 +84,23 @@
       "additionalProperties": false,
       "properties": {
         "created_date_note_type": {
-          "type": [
-            "string",
-            "null"
+          "description": "An item note type's name, or a list of names read in order: the first note that reads as a date wins",
+          "oneOf": [
+            {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            }
           ]
         },
         "circ_count_note_type": {

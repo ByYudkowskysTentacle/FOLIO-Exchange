@@ -1,6 +1,6 @@
 # FOLIO-Exchange – Spec Sheet
 
-_The project's goals, scope, safety rules and roadmap, as a snapshot of 12 Nov 2026. The maintainer keeps a working copy and refreshes this file from it, so suggest changes in an issue. The [working notes](notes.md) have the current status, [design.md](design.md) says how v1 is built, and terms are explained in the [docs index](README.md#terms)._
+_The project's goals, scope, safety rules and roadmap, as a snapshot of 2 Dec 2026. The maintainer keeps a working copy and refreshes this file from it, so suggest changes in an issue. The [working notes](notes.md) have the current status, [design.md](design.md) says how v1 is built, and terms are explained in the [docs index](README.md#terms)._
 
 An open-source platform that lets library staff set up, test and run scheduled data exchanges between FOLIO and outside platforms – collectionHQ first – from tested recipes, without writing code. It generalizes what folio-chq-extract already does for one vendor, and keeps its safeguards.
 
@@ -20,14 +20,16 @@ v1 succeeds when a library can stand up a vendor feed from a shared recipe in un
 1. **Recipes:** one shared, versioned definition per vendor feed (fields, format, schedule, delivery) that any library reuses and adjusts.
 2. **Guided setup:** connect to FOLIO, pick a recipe, preview real output, test the vendor login and schedule it, in v1 from a guided command line, a local browser page or a desktop app, and from phase 2 in a web UI for more staff.
 3. **Unattended runs:** incremental sync, safety checks, run history and failure alerts.
-4. **Safe by default:** read-only FOLIO account, no patron data unless a recipe needs it and an admin approves, secrets never in files.
+4. **Safe by default:** feeds read FOLIO through a read-only account, no patron data unless a recipe needs it and an admin approves, secrets never in files.
 5. **Community upkeep:** libraries on the same vendor share and validate one recipe.
 
 **Measures:** a new library on an existing recipe is live in 1 day or less. A second vendor's recipe ships with no core code changes. A failed run alerts within 15 minutes.
 
 **FOLIO platform:** Eureka first. Okapi-based FOLIO keeps working while the same code serves both, but gets no Okapi-only fixes, features or tests.
 
-**Not in v1:** writing into FOLIO (inbound loads), replacing Data Import, Data Export or the reporting database, real-time event streams, a hosted service, and general-purpose ETL.
+**Not in v1:** scheduled loads into FOLIO (inbound loads), replacing Data Import, Data Export or the reporting database, real-time event streams, a hosted service, and general-purpose ETL.
+
+**Beside v1:** the write module, a separate part that sets values on FOLIO records from a file, with a preview of every change, a change log and undo. It's off until an admin turns it on, and feeds never write. See [The write module](#the-write-module).
 
 ## At a glance
 
@@ -138,6 +140,36 @@ delivery: {host: sftp.us.collectionhq.com, remote_dir: "(ask cHQ)", secret: keyr
 schedule: Sun 02:15
 ```
 
+## The write module
+
+A separate part of FOLIO-Exchange changes records in FOLIO from a file of values, and nothing else in FOLIO-Exchange can write. It's installed with the rest and stays off until an admin turns it on for a site. Work on it started on 2 Dec 2026; its first job is the pilot library's legacy history load, two staff-only notes on about 5,800 items. The [write module plan](writes-plan.md) has the design and the phases.
+
+It covers what Bulk Edit and Data Import don't: a different value on each record, matched on ID, HRID or barcode; every change shown before it's made; a log of each change with before and after; undo of a run; and a second run of the same job that changes nothing.
+
+| Part | How it works |
+| --- | --- |
+| Write job | A YAML file that names the record type, the match key, the operations and the input file. It's declarative, like a recipe, and holds no code. |
+| Records | Items, holdings and instances. A job adds, replaces or removes a note, adds a statistical code, or sets one of a short list of plain fields. MARC content changes only through quickMARC. |
+| Never | Creating or deleting a record, changing an item's status or barcode, creating reference data, or touching patron and user records. |
+| Preview | The default, a dry run: every record's change, before and after, saved to a file. Nothing in FOLIO changes. |
+| Apply | A separate step by the same person: that exact preview, after a typed confirmation, on a few records first if wanted. A record someone else changed since the preview is skipped, never overwritten. |
+| Limits | A rate limit, a cap on records and on errors, and a stop at the first refused permission. A stopped run picks up where it left off. |
+| Log and undo | Every change is logged with before and after. Undo reverses one run's own changes and leaves later edits by staff alone. |
+
+```yaml
+job: legacy-history
+title: Legacy history notes
+record_type: item               # item | holdings | instance
+match: {key: id, column: item_id}   # id | hrid | barcode
+input: {file: inputs/legacy-history.csv}
+operations:
+  - add_note: {type: Legacy date added, from: date_added, staff_only: true, check: date}
+  - add_note: {type: Legacy last checkout, from: last_checkout, staff_only: true, check: date}
+limits: {max_records: 6000, max_errors: 10}
+```
+
+It runs from the command line first (`write preview`, `apply`, `undo` and `log`). Screens in the desktop app, set apart from the feed screens, come later.
+
 ## Safety, privacy and security
 
 No patron data leaves by default: a recipe must declare it, an admin must approve it, and every run that sends it is logged. Recipes are declarative and contain no code, so a shared recipe cannot run anything on a library's server.
@@ -145,11 +177,12 @@ No patron data leaves by default: a recipe must declare it, an admin must approv
 | Area | Rule |
 | --- | --- |
 | Patron data | A recipe declares `patron_data` and lists the exact fields. Anything but `none` needs admin approval and is limited to that list. Loans are read only for item, dates and counts. Until the open question on patron data is answered, v1 refuses every recipe that asks for it. |
-| FOLIO account | A read-only service account, given access through a Eureka authorization role. The connection test lists the exact capabilities the enabled recipes need, and no more. Writes (v2) need a separate account and a second approver. |
+| FOLIO account | A read-only service account, given access through a Eureka authorization role. The connection test lists the exact capabilities the enabled recipes need, and no more. The write module should have an account of its own, so this one never holds a write capability. |
+| Writing into FOLIO | Only the write module writes, and it's off until an admin turns it on for a site. A FOLIO account of its own is recommended, holding only the capabilities its jobs need, with its own keyring entry; when it uses the feeds' account, every preview and confirmation says so. It has its own list of allowed calls, with no delete, and recipes, feeds and the scheduler can't reach it. One person works in two steps: a preview, then that exact preview applied after a typed confirmation. FOLIO's version check stops a run from overwriting someone else's edit. Patron and user records stay refused; a job that needs them waits for a second approver. |
 | Secrets | Never in recipes, settings files or logs. The OS keyring on a desktop; environment variables on servers and in containers. The one exception is an SFTP private key: too large for Windows Credential Manager, it's a file only that Windows user can read. Screens show where a secret comes from, never its value. |
 | Vendor servers | Host keys pinned: the one matching the vendor's fingerprint, or, when the vendor gives none, the key the server shows at setup (trust on first use, confirmed with the vendor later); a login never accepts any other key; plain FTP refused. |
 | Bad data at the vendor | Count and required-field checks; a preview approved before the first delivery; the first run held until a person releases it. |
-| Audit | Who changed which recipe setting, and what each run sent: where, file names, hashes and counts. Kept 12 months by default. |
+| Audit | Who changed which recipe setting, and what each run sent: where, file names, hashes and counts. Kept 12 months by default. The write module logs every change it makes, with before and after, and keeps that log until an admin removes it. |
 | Releases and recipes | Signed releases with pinned dependencies. Recipes reviewed before they join the shared library. Secret scanning in CI, and credential-looking files ignored by default. |
 
 ## Non-functional requirements
@@ -169,9 +202,11 @@ It runs on one modest machine inside the library's network and handles a collect
 
 ## Roadmap
 
-![cHQ goes live first; a second vendor proves the design before the web UI. Phases: 0 Ship cHQ (now), 1 Generalize, 2 Guided setup, 3 Community, 4 Inbound (v2). Gates between them: first cHQ delivery accepted by cHQ; second recipe with no core code change; a non-developer sets up a feed unaided; three libraries in production.](images/roadmap.png)
+![cHQ goes live first; a second vendor proves the design before the web UI. Phases: 0 Ship cHQ (now), 1 Generalize, 2 Guided setup, 3 Community, 4 Inbound (v2). Gates between them: first cHQ delivery accepted by cHQ; second recipe with no core code change; a non-developer sets up a feed unaided; three libraries in production. Below the phases, the write module runs now, beside them and with no gate, and phase 4 builds on it.](images/roadmap.png)
 
 No phase starts until the gate before it is met, with two exceptions so far. Phase 1's recipe format and field registry are built, and since 27 Oct 2026 gate 1 runs on them, with folio-chq-extract as the fallback. A simple UI for one person, the browser page and then the desktop app, came before gate 1. No dates are set; gate 1 is next.
+
+The write module, started on 2 Dec 2026, runs beside the phases and has no gate: a library turns it on when it needs it. Phase 4's inbound loads will build on it.
 
 ## Open questions
 
@@ -180,7 +215,7 @@ The four scope questions were settled on 26 Oct 2026; the rest can wait for the 
 - [x] **Operator:** a systems librarian. v1 ships as a guided command line with recipes. A browser page and then a desktop app, for one person on one computer, were added on 26 and 28 Oct 2026; a web UI for more staff follows in phase 2.
 - [x] **Where it runs:** on each library's own PC or server, inside its network.
 - [x] **Next feeds:** every outbound candidate stays open, unranked. Phase 1's second recipe is whichever a partner library needs first.
-- [x] **Writing into FOLIO:** in v2, behind a separate account and a second approver.
+- [x] **Writing into FOLIO:** a separate write module, started on 2 Dec 2026. It's off until an admin turns it on, should have its own FOLIO account (recommended, not required), and takes one person two steps: preview, then apply. Scheduled inbound loads stay in v2, and patron-data loads still need a second approver.
 - [x] **The pilot library's tenant:** on Eureka, so phase 0 ships and is tested on Eureka.
 - [ ] **Patron data:** does any feed you need carry it, and under what agreement?
 - [x] **Home:** a new repo, FOLIO-Exchange. Since 27 Oct 2026 cHQ FOLIO Exchange Recipe (called FOLIOHQ until 28 Oct) holds the collectionHQ Academic recipe and its setup guide, and keeps its phase 0 tool as a fallback until the first delivery through FOLIO-Exchange. Proposing it to the FOLIO community (Reporting SIG) is still open.

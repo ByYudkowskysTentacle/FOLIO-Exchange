@@ -62,6 +62,8 @@ LEGACY_DEFAULTS: dict[str, Any] = {
     "created_date_note_type": None, "circ_count_note_type": None, "last_circ_date_note_type": None,
     "date_format": None,
 }
+# Legacy settings that may name several note types, read in order: the first note that reads as a date wins.
+LIST_NOTE_KEYS = frozenset({"created_date_note_type"})
 CHECKS_DEFAULTS: dict[str, Any] = {"min_item_ratio": 0.9, "must_be_filled": []}
 DELIVERY_DEFAULTS: dict[str, Any] = {
     "transport": "none", "upload_mode": "staged", "host": None, "port": 22, "username": None, "remote_dir": ".",
@@ -82,7 +84,7 @@ OUTPUT_DEFAULTS: dict[str, dict[str, Any]] = {
 }
 COLUMN_KEYS = ("header", "field", "required")
 LINKS = {"999 ff $i": "instance_id", "001": "instance_hrid"}
-RESERVED_FEED_NAMES = {"folio", "smtp", "webhook", "heartbeat", "all"}
+RESERVED_FEED_NAMES = {"folio", "folio-write", "smtp", "webhook", "heartbeat", "all"}
 
 
 # ------------------------------------------------------------------ versions
@@ -746,8 +748,14 @@ def load_feed_data(raw: dict, path: Path, library: RecipeLibrary, root: Path | N
             problem = legacy_format_problem(value) if value not in (None, "") else None
             if problem:
                 c.add("legacy.date_format", problem)
+        elif key in LIST_NOTE_KEYS and isinstance(value, list):
+            if not value or not all(isinstance(v, str) and v.strip() for v in value):
+                c.add(f"legacy.{key}", "must be an item note type name, or a list of names read in order")
+            elif len({v.strip().lower() for v in value}) < len(value):
+                c.add(f"legacy.{key}", "names the same note type twice")
         elif value is not None and not isinstance(value, str):
-            c.add(f"legacy.{key}", "must be an item note type name, or empty")
+            c.add(f"legacy.{key}", "must be an item note type name, or a list of names read in order"
+                  if key in LIST_NOTE_KEYS else "must be an item note type name, or empty")
     checks = c.mapping(raw.get("checks"), "checks")
     c.keys(checks, CHECKS_DEFAULTS, "checks")
     delivery = c.mapping(raw.get("delivery"), "delivery")

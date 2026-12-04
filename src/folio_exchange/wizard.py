@@ -25,7 +25,7 @@ from .config import SITE_FILE, load_site, read_yaml, write_yaml
 from .errors import ConfigError, FxError
 from .history import History
 from .recipe import RecipeLibrary, load_feed
-from .setupops import FEED_HEADER, SITE_HEADER, STATUSES
+from .setupops import FEED_HEADER, SITE_HEADER, STATUSES, note_type_list
 from .setupops import date_format_problem as _date_format_problem
 from .setupops import feed_name_problem as _feed_name_problem
 from .setupops import own_comments as _own_comments
@@ -237,6 +237,18 @@ def _secret_ref(p: Prompter, service: str, account: str, what: str, env_default:
 
 
 # ------------------------------------------------------------------ wizard
+def ask_note_type(p: Prompter, prompt: str, options: list[tuple[str, str]], had, key: str):
+    """Ask for a legacy note type. A list (read in order) set in the file or a form keeps the ones after the first,
+    which init doesn't ask about."""
+    first, rest = (had[0], had[1:]) if isinstance(had, list) and had else (had, [])
+    choice = p.choose(prompt, options, first or "")
+    if not rest:
+        return choice or None
+    value = note_type_list([choice, *rest], key)
+    p.say(f"  Also read when that one has none: {', '.join(rest)}.")
+    return value
+
+
 def run_wizard(root: Path, prompter: Prompter, *, library: RecipeLibrary | None = None,
                read_host_key: Callable[[str, int], str | dict] | None = None) -> int:
     try:
@@ -422,8 +434,7 @@ def _run_wizard(root: Path, p: Prompter, *, library: RecipeLibrary | None,
         for key, label in (("circ_count_note_type", "loan count from the old system"),
                            ("created_date_note_type", "original item created date"),
                            ("last_circ_date_note_type", "last loan date from the old system")):
-            choice = p.choose(f"Which item note type holds the {label}?", options, legacy.get(key) or "")
-            legacy[key] = choice or None
+            legacy[key] = ask_note_type(p, f"Which item note type holds the {label}?", options, legacy.get(key), key)
         if legacy.get("created_date_note_type") or legacy.get("last_circ_date_note_type"):
             p.say("Dates written like 1998-03-15 or 3/15/1998 need no pattern. For notes like "
                   '"Migrated 2020-07-07", give one: Migrated %Y-%m-%d (%d is the day, %m the month, %Y the year).')
