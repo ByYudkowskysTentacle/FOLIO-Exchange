@@ -280,6 +280,32 @@ def test_qt_is_installed_in_the_new_program_when_the_old_one_has_it(install, key
     assert builder.calls[0]["desktop"] is True
 
 
+@pytest.mark.parametrize("desktop", [True, False])
+def test_the_new_program_gets_the_desktop_extra_with_the_zips_constraints(tmp_path, desktop):
+    """install.ps1 installs folio-exchange[desktop] with the copy's constraints.txt; an update builds the new program
+    the same way, so it never drops the app (or adds Qt to an install that couldn't load it)."""
+    archive = tmp_path / selfupdate.zip_name(NEW)
+    archive.write_bytes(source_zip())
+    work = tmp_path / "work"
+    work.mkdir()
+    ran = []
+
+    def run(argv, **kw):
+        ran.append(argv)
+        if argv[5:7] == ["pip", "wheel"]:
+            Path(argv[argv.index("-w") + 1], f"folio_exchange-{NEW}-py3-none-any.whl").write_bytes(b"wheel")
+        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    wheel = selfupdate.build_environment(tmp_path / "python.exe", archive, tmp_path / "program.new", work,
+                                         desktop=desktop, run=run)
+    install = ran[-1]
+    assert install[5:7] == ["pip", "install"]
+    assert install[install.index("-c") + 1] == str(work / "constraints.txt")
+    assert (work / "constraints.txt").read_text(encoding="utf-8") == "requests==2.32.3\n"
+    extra = "[desktop]" if desktop else ""
+    assert install[-1] == f"folio-exchange{extra} @ {wheel.resolve().as_uri()}"
+
+
 # ------------------------------------------------------------------ what it refuses before downloading
 def test_no_key_refuses_and_downloads_nothing(install):
     for no_key in (None, "", b""):

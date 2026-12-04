@@ -993,6 +993,18 @@ def cmd_rename_site(args, run=None) -> int:
 def cmd_launcher(args) -> int:
     from . import launcher
 
+    app = launcher.app_path() if args.app else None
+    if app is not None:
+        if platform.system() != "Windows":
+            raise ConfigError("--app makes a Windows shortcut. Elsewhere, start the app with "
+                              "folio-exchange-app --site <site folder>.")
+        if not Path(app).is_file():
+            raise ConfigError(f"The desktop app isn't installed with this copy of FOLIO-Exchange ({app} is missing).")
+        from .desktop import qt_problem  # no Qt until it is called
+
+        problem = qt_problem()
+        if problem:
+            raise ConfigError(problem)
     root = _new_site_root(args)
     if root is not None:
         siteops.make_site_folder(root)                 # set up later, on the page the launcher opens
@@ -1004,11 +1016,23 @@ def cmd_launcher(args) -> int:
             raise ConfigError(f"No folder {folder}")
     else:
         folder = launcher.desktop() or root
+    again = "If FOLIO-Exchange is installed somewhere else later, or the site folder moves, run this command again."
+    if app is not None:
+        path = launcher.write_shortcut(root, folder, app)
+        print(f"Made {path}")
+        print(f"Double-click it to open the desktop app for {root}. {again}")
+        page = launcher.remove_page_launcher(root, folder)
+        if page is not None:
+            print(f"Removed {page}, which opened the page. The page now opens from the app (Open in the browser "
+                  "page, Ctrl+B).")
+        return 0
     path = launcher.write(root, folder, launcher.program_path(), platform.system())
     print(f"Made {path}")
     print(f"Double-click it to open the page for {root}. Its window keeps the page running; press Ctrl+C "
-          "there to stop. If FOLIO-Exchange is installed somewhere else later, or the site folder moves, run "
-          "this command again.")
+          f"there to stop. {again}")
+    broken = launcher.remove_broken_shortcut(root, folder) if platform.system() == "Windows" else None
+    if broken is not None:
+        print(f"Removed {broken}, which opened the desktop app: the app can't start with this install.")
     return 0
 
 
@@ -1111,8 +1135,12 @@ def build_parser() -> argparse.ArgumentParser:
     rn = sub.add_parser("rename-site", help="rename the site folder (its name shows on the page and in alerts)")
     rn.add_argument("name", help="the new folder name, in the same place")
     rn.add_argument("--yes", action="store_true", help="do not ask first (the scheduled task is then left to you)")
-    la = sub.add_parser("launcher", help="make a file to double-click that opens the page for this site")
+    la = sub.add_parser("launcher", help="make a file to double-click that opens the page for this site (with "
+                                         "--app, a shortcut that opens the desktop app)")
     la.add_argument("--folder", help="where to put it (default: your desktop)")
+    la.add_argument("--app", action="store_true",
+                    help="make a Windows shortcut, FOLIO-Exchange (<site>).lnk, that opens the desktop app instead; "
+                         "it replaces the page's launcher there, since the page opens from the app")
     # The write module parses its own arguments (folio_exchange.writes.cli), so nothing here loads it.
     wr = sub.add_parser("write", add_help=False, help="the write module: set values on FOLIO records from a file, "
                                                       "with a preview, a log and undo (off until site.yaml turns it on)")

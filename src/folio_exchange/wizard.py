@@ -26,6 +26,7 @@ from .errors import ConfigError, FxError
 from .history import History
 from .recipe import RecipeLibrary, load_feed
 from .setupops import FEED_HEADER, SITE_HEADER, STATUSES, note_type_list
+from .setupops import date_format_problem as _date_format_problem
 from .setupops import feed_name_problem as _feed_name_problem
 from .setupops import own_comments as _own_comments
 from .setupops import schedule_problem as _schedule_problem
@@ -152,6 +153,11 @@ TLS_OFF_WARNING = ("WARNING  folio.verify_tls is false in site.yaml, so FOLIO's 
 
 def _required(answer: str) -> str | None:
     return None if answer.strip() else "This is needed."
+
+
+def _date_format_answer_problem(answer: str) -> str | None:
+    """Blank or "none" keep no pattern; anything else must read the notes' dates."""
+    return None if answer.strip().lower() in ("", "none") else _date_format_problem(answer)
 
 
 def _in_site(root: Path, folder: str) -> Path:
@@ -429,6 +435,13 @@ def _run_wizard(root: Path, p: Prompter, *, library: RecipeLibrary | None,
                            ("created_date_note_type", "original item created date"),
                            ("last_circ_date_note_type", "last loan date from the old system")):
             legacy[key] = ask_note_type(p, f"Which item note type holds the {label}?", options, legacy.get(key), key)
+        if legacy.get("created_date_note_type") or legacy.get("last_circ_date_note_type"):
+            p.say("Dates written like 1998-03-15 or 3/15/1998 need no pattern. For notes like "
+                  '"Migrated 2020-07-07", give one: Migrated %Y-%m-%d (%d is the day, %m the month, %Y the year).')
+            had = str(legacy["date_format"]) if legacy.get("date_format") else None   # a hand edit may be a number
+            answer = p.ask("Date pattern for those notes" + (" (none to clear it)" if had else
+                           " (blank if none is needed)"), had, _date_format_answer_problem).strip()
+            legacy["date_format"] = None if answer.lower() in ("", "none") else answer
         raw["legacy"] = {k: v for k, v in legacy.items() if v}
     save_feed("feed filters set by init")
 
