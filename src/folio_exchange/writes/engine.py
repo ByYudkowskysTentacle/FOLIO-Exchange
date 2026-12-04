@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -99,12 +100,34 @@ class Worked:
     why: str = ""
 
 
+_CREATED = re.compile(r'(?<!\\)"created":\s*"([^"\\]+)"')
+
+
+def made(folder: Path) -> datetime:
+    """When the preview in ``folder`` was made: its plan's ``created``. The folder's name is that time on the local
+    clock, which doesn't put previews in order: an hour comes twice when clocks go back. A plan that can't be read
+    goes by its folder's name, so apply still finds it and refuses it."""
+    path = folder / "plan.json"
+    try:
+        with path.open(encoding="utf-8") as fh:
+            found = _CREATED.search(fh.read(4096))      # it's near the top, and a plan can be large
+        text = found.group(1) if found else json.loads(path.read_text(encoding="utf-8"))["created"]
+        at = datetime.fromisoformat(text)
+    except (OSError, ValueError, KeyError, TypeError):
+        try:
+            at = datetime.strptime(folder.name[:15], "%Y%m%d-%H%M%S")
+        except ValueError:
+            return datetime.min.replace(tzinfo=timezone.utc)
+    return at.astimezone(timezone.utc)
+
+
 def previews(site: Site, job: str) -> list[Path]:
+    """A job's previews, oldest first, by when each was made."""
     base = site.write_runs_dir / job
     if not base.is_dir():
         return []
     return sorted((p for p in base.iterdir() if p.name[:1].isdigit() and (p / "plan.json").is_file()),
-                  key=lambda p: p.name)
+                  key=lambda p: (made(p), p.name))
 
 
 def newest_plan(site: Site, job: Job, *, now: datetime | None = None) -> tuple[Path, dict]:
@@ -152,6 +175,10 @@ def pending(plan: dict, done: dict[str, str]) -> list[dict]:
 
 
 class Pacer:
+    """Keeps saves at least ``1 / per_second`` apart. ``wait`` comes before a record is read and ``sent`` just before
+    its save goes out, so the wait is never between the read and the save, where it would give someone else time to
+    change the record. A record that isn't saved in the end doesn't hold up the next one."""
+
     def __init__(self, per_second: float, clock=time.monotonic, sleep=time.sleep) -> None:
         self.gap = 1.0 / float(per_second)
         self.clock, self.sleep = clock, sleep
@@ -162,6 +189,8 @@ class Pacer:
             left = self.gap - (self.clock() - self.last)
             if left > 0:
                 self.sleep(left)
+
+    def sent(self) -> None:
         self.last = self.clock()
 
 
@@ -203,6 +232,7 @@ def write_one(client, t: RecordType, record_id: str, expected: str, fields: list
     sent: Worked | None = None      # what the save that got a 409 held
     resent = False                  # the client sent that save twice (after a 429 or 503)
     for attempt in (1, 2):
+        pacer.wait()                # before the read, so the save follows it at once
         try:
             rec = read()
         except WriteForbidden as exc:
@@ -228,7 +258,7 @@ def write_one(client, t: RecordType, record_id: str, expected: str, fields: list
             return "skipped", f"refused now: {w.why}", None, None
         if sending is not None:
             sending(w)
-        pacer.wait()
+        pacer.sent()
         try:
             put(w.record)
         except WriteConflict as exc:
@@ -284,7 +314,11 @@ def _resent_conflict(read: Callable[[], dict], fields: list[str], w: Worked, don
 
 def _confirmed(read: Callable[[], dict], fields: list[str], w: Worked, done_status: str, pacer: Pacer) -> Outcome:
     """quickMARC accepted a save (202). From Trillium that means saved; before it, only that the save was taken to
-    be done later. So the record is read back, a few times, to see the change in it."""
+    be done later. So the record is read back, a few times, to see the change in it. Only a record that holds just
+    what was sent is logged as saved. One that holds something else in the end (quickMARC may keep a field in another
+    form than it was sent) stays ``unconfirmed``: an undo that looked for the sent field wouldn't find it, and would
+    put the old fields back beside it."""
+    other = False
     for wait in CONFIRM_WAITS:
         if wait:
             pacer.sleep(wait)
@@ -295,9 +329,10 @@ def _confirmed(read: Callable[[], dict], fields: list[str], w: Worked, done_stat
         now = ops.touched(rec, fields)
         if ops.same(now, w.after):
             return done_status, w.why, rec.get("_version"), w.after
-        if not ops.same(now, w.before):
-            return (done_status, "saved, but the record doesn't hold exactly what was sent; check it in FOLIO",
-                    rec.get("_version"), now)
+        other = not ops.same(now, w.before)
+    if other:
+        return (UNCONFIRMED, "quickMARC accepted the save, but the record holds something other than what was sent; "
+                             "check it in FOLIO", None, w.after)
     return (UNCONFIRMED, f"quickMARC accepted the save, but the record didn't show it within "
                          f"{sum(CONFIRM_WAITS):g} seconds", None, w.after)
 

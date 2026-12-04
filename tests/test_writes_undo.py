@@ -217,7 +217,27 @@ def test_undo_needs_the_jobs_name_typed(pilot, folio, typed, capsys):
     assert len(puts(folio)) == 3 and len(folio.find("items", U(21))["notes"]) == 2
 
 
-def test_undo_skips_a_record_changed_after_its_preview_and_resumes(pilot, folio, typed):
+def test_undo_leaves_a_record_changed_after_its_preview_and_a_new_undo_gets_it(pilot, folio, typed):
+    """Someone edits a record between undo's preview and its save: that undo leaves the record as it is, and a new
+    undo, which reads it as it now is, takes out just the run's own note."""
+    write(pilot, "preview", JOB)
+    write(pilot, "apply", JOB)
+    s = load_site(pilot)
+    client = account.client_for(s)
+    with engine.locked(s):
+        plan = undo.prepare(s, 2, client)
+        folio.edit("items", U(22), lambda r: r["notes"].append({"itemNoteTypeId": DATE_ADDED, "note": "new"}))
+        result = undo.apply(s, plan, client)
+    assert result.outcome == "finished" and result.counts == {"undone": 2, "unchanged": 0, "skipped": 1,
+                                                              "conflict": 0, "failed": 0}
+    assert len(folio.find("items", U(22))["notes"]) == 2 and folio.find("items", U(21))["notes"] == []
+    with engine.locked(s):
+        result = undo.apply(s, undo.prepare(s, 2, client), client)
+    assert result.outcome == "finished" and result.counts["undone"] == 1
+    assert folio.find("items", U(22))["notes"] == [{"itemNoteTypeId": DATE_ADDED, "note": "new"}]
+
+
+def test_an_undo_asked_to_stop_carries_on_later_with_records_as_they_then_are(pilot, folio, typed):
     write(pilot, "preview", JOB)
     write(pilot, "apply", JOB)
     s = load_site(pilot)

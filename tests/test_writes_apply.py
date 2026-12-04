@@ -343,6 +343,17 @@ def test_the_first_403_stops_the_run(pilot, folio, typed, capsys):
     assert len([r for r in log_rows(pilot, last_run(pilot)["id"]) if r["status"] == "failed"]) == 1
 
 
+def test_a_403_on_the_save_alone_stops_the_run(pilot, folio, typed, capsys):
+    """An account that can read the records but not write them: the likely case on a real FOLIO."""
+    write(pilot, "preview", JOB)
+    folio.fail_put = [403]
+    assert write(pilot, "apply", JOB) == 1
+    assert "stopped at a refusal from FOLIO (403" in capsys.readouterr().out
+    rows = log_rows(pilot, last_run(pilot)["id"])
+    assert [r["status"] for r in rows] == ["failed"] and rows[0]["message"].startswith("403")
+    assert len(puts(folio)) == 1 and not folio.find("items", U(21)).get("notes")        # sent once, nothing saved
+
+
 def test_asked_to_stop_it_finishes_the_record_and_resumes_later(pilot, folio, typed):
     write(pilot, "preview", JOB)
     s = load_site(pilot)
@@ -353,6 +364,49 @@ def test_asked_to_stop_it_finishes_the_record_and_resumes_later(pilot, folio, ty
         result = engine.apply(s, job, folder, plan, account.client_for(s), stop=lambda: len(puts(folio)) >= 1)
     assert result.outcome == "stopped" and result.counts["applied"] == 1 and result.left == 2
     assert write(pilot, "apply", JOB) == 0 and len(puts(folio)) == 3
+
+
+def test_the_newest_preview_is_the_one_made_last_whatever_its_folder_is_called(pilot, folio, typed):
+    """Regression: previews were put in order by folder name, which is the local time. In the hour that comes twice
+    when clocks go back, an older preview could sort last and be the one apply took."""
+    write(pilot, "preview", JOB)
+    s = load_site(pilot)
+    [old] = engine.previews(s, JOB)
+    plan = json.loads((old / "plan.json").read_text(encoding="utf-8"))
+    plan["created"] = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(timespec="seconds")
+    (old / "plan.json").write_text(json.dumps(plan, indent=1), encoding="utf-8")
+    old = old.rename(old.with_name("29991231-235959"))            # the older preview's name sorts last
+    write(pilot, "preview", JOB)
+    found = engine.previews(s, JOB)
+    assert [p.name for p in found][0] == "29991231-235959" and len(found) == 2
+    _job, folder, plan, prev, _todo = engine.prepare(s, JOB)
+    assert folder == found[-1] != old and plan["run"] == prev == 2
+    broken = old.with_name("20200101-000000")                     # a plan that can't be read goes by its name
+    broken.mkdir()
+    (broken / "plan.json").write_text("{", encoding="utf-8")
+    assert engine.made(broken) == datetime(2020, 1, 1).astimezone(timezone.utc)
+
+
+def test_the_pace_wait_comes_before_the_read_not_between_it_and_the_save():
+    """Regression: the wait sat between reading a record and saving it, up to 10 seconds at the slowest setting:
+    time for someone to change the record, or delete it, after it was read."""
+    from folio_exchange.writes import ops, registry
+
+    events = []
+    pacer = engine.Pacer(0.1, clock=lambda: 0.0, sleep=lambda seconds: events.append(f"wait {seconds:g}"))
+    pacer.sent()                                                # a save has just gone out
+    note = {"itemNoteTypeId": DATE_ADDED, "note": "x", "staffOnly": True}
+
+    def read():
+        events.append("read")
+        return {"id": U(21), "_version": 1, "notes": []}
+
+    def work(rec):
+        return engine.Worked(ops.CHANGE, {**rec, "notes": [note]}, {"notes": []}, {"notes": [note]})
+
+    status, *_rest = engine.write_one(None, registry.record_type("item"), U(21), ops.digest({"notes": []}),
+                                      ["notes"], work, pacer, read=read, put=lambda rec: events.append("put"))
+    assert status == "applied" and events == ["wait 10", "read", "put"]
 
 
 def test_it_keeps_to_max_per_second(pilot, folio):

@@ -210,6 +210,7 @@ class MockFolio:
         # quickMARC before Trillium: a save is accepted (202) at once and shows on the Nth read after it.
         self.marc_lag = 0
         self.marc_waiting: dict[str, list] = {}     # external ID -> [reads left, the fields, the leader]
+        self.marc_rewrite = None          # callable(fields) -> fields: quickMARC keeping a field in another form
         handler = self._handler()
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
@@ -264,6 +265,8 @@ class MockFolio:
 
     def _save_marc(self, view: dict, fields: list[dict], leader: str | None) -> None:
         """A quickMARC save lands. What quickMARC gives back carries ``isProtected`` on every field."""
+        if self.marc_rewrite:
+            fields = self.marc_rewrite(copy.deepcopy(fields))
         view["fields"] = [{**copy.deepcopy(f), "isProtected": bool(f.get("isProtected"))} for f in fields]
         view["leader"] = leader or view["leader"]
         view["sourceVersion"] += 1

@@ -273,6 +273,27 @@ def test_a_save_that_never_shows_is_unconfirmed_until_a_later_run_finds_it(wsite
     assert write(wsite, "undo", "2") == 0 and tags(folio, U(1), "590") == []
 
 
+def test_a_save_quickmarc_kept_in_another_form_is_never_logged_as_applied(wsite, folio, monkeypatch, capsys):
+    """Regression: after a 202, a record that held neither the old fields nor the ones sent was logged applied. An
+    undo would then look for the sent field, not find it, and put the old fields back beside what quickMARC kept.
+    It stays unconfirmed, and the next run logs it as one to check."""
+    monkeypatch.setattr(engine, "CONFIRM_WAITS", (0, 0, 0))
+    run_job(wsite, monkeypatch, ADD_590, [["hrid", "note"], ["in00000000001", "Gift"]])
+    folio.marc_rewrite = lambda fields: [{**f, "content": f["content"] + "."} if f["tag"] == "590" else f
+                                         for f in fields]
+    assert write(wsite, "apply", "local-notes") == 0
+    out = capsys.readouterr().out
+    assert "Not confirmed:         1" in out and "Applied:               0" in out
+    [row] = changes(wsite, 2)
+    assert row["status"] == "unconfirmed" and "something other than what was sent" in row["message"]
+    assert tags(folio, U(1), "590") == ["$a Gift."]
+    write(wsite, "apply", "local-notes")
+    out = capsys.readouterr().out
+    assert "Read back now" in out and "holds something else; check it in FOLIO" in out
+    assert changes(wsite, 2)[0]["status"] == "failed"
+    assert len(qm_puts(folio)) == 1 and tags(folio, U(1), "590") == ["$a Gift."]       # never sent again
+
+
 def test_undo_puts_back_every_one_of_several_identical_fields():
     """Regression: one field came back where two alike had been removed."""
     f = {"tag": "590", "indicators": ["\\", "\\"], "content": "$a Same"}

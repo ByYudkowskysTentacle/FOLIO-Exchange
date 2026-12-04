@@ -87,7 +87,7 @@ def same_field(a: dict, b: dict) -> bool:
 
 
 def insert_field(fields: list[dict], field: dict) -> list[dict]:
-    """``fields`` with ``field`` placed after the last field whose tag sorts at or before its own."""
+    """``fields`` with ``field`` placed before the first field whose tag sorts after its own, or at the end."""
     out = list(fields)
     at = len(out)
     for i, f in enumerate(out):

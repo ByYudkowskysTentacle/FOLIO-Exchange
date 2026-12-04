@@ -108,7 +108,7 @@ operations:
 
 Only local notes and fields can be changed: 500 to 599 and 900 to 998. A job with `marc_field` holds only `marc_field` operations; put changes to FOLIO fields in a job of their own. A record whose source isn't MARC is refused, and so is one with no MARC record in FOLIO.
 
-The write account needs `marc-records-editor.item.get` and `marc-records-editor.item.put`, and can read the record type. It doesn't need to write instances or holdings records directly. Preview, apply, undo and the log work as for any job. After each save, apply reads the record back to see the change in it, since quickMARC's answer alone doesn't say it's saved.
+The write account needs `marc-records-editor.item.get` and `marc-records-editor.item.put`, and can read the record type. It doesn't need to write instances or holdings records directly. Preview, apply, undo and the log work as for any job. After each save, apply reads the record back to see the change in it, since quickMARC's answer alone doesn't say it's saved. If the record then holds something other than what was sent, the change isn't logged as applied: it stays `unconfirmed`, and the next run logs it as one to check in FOLIO.
 
 ### The values file
 
