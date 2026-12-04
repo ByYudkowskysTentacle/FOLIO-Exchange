@@ -112,7 +112,7 @@ Before D6, step 5 can't hold, so U1 stops after step 4, marks the file (step 6) 
 
 ## Release checklist
 
-For each release. `tools/release.py` (2 Dec 2026) makes the release's files and checks them, so a mistake shows up here rather than on a library's PC. Signing stays a manual step on the offline computer that holds the release key. U3 adds the rest (release notes, the signing policy).
+For each release. `tools/release.py` (2 Dec 2026) makes the release's files and checks them, so a mistake shows up here rather than on a library's PC. Signing stays a manual step on the offline computer that holds the release key, as [Signing a release](#signing-a-release) says. U3 adds the rest (release notes, the signing policy for D6).
 
 1. **Versions.** On a branch, raise `__version__` in `src/folio_exchange/__init__.py` and `version` in `pyproject.toml` together, to a plain `X.Y.Z`, and merge the change to `main`. `tests/test_release.py` fails when the two differ or either has a suffix such as `.dev1`: the app reads 0.3.0.dev1 as 0.3.0 (`updates.running_version`), so `main` never carries one.
 2. **Tag** the merge commit `vX.Y.Z` and push the tag (`git tag vX.Y.Z`, then `git push origin vX.Y.Z`). Installs look only at tags of exactly that form.
@@ -120,13 +120,51 @@ For each release. `tools/release.py` (2 Dec 2026) makes the release's files and 
    - `folio-exchange-X.Y.Z.zip`: `git archive` of the tag, with the prefix `FOLIO-Exchange-X.Y.Z/` and the commit in the zip's comment (which `install.ps1` reads). GitHub's own "Source code (zip)" isn't used, since GitHub doesn't promise the same bytes each time. The script turns off `core.autocrlf` for it: Git for Windows turns that on, and it would put Windows line endings in every text file of the zip. So the zip holds the files as committed, on any computer.
    - `SHA256SUMS`: one `<hash>  <file name>` line per file, LF, UTF-8 with no byte order mark. Don't make it by hand in PowerShell. Windows PowerShell 5.1's `>` writes UTF-16 and `Get-FileHash` prints another layout, and the app skips any line it can't read, so the zip would go unlisted.
 
-   It then checks the zip as an update uses it (one top folder, both version strings, `constraints.txt`, the commit, under 50 MB) and prints the next two steps. Once there's an installer (D5), `SHA256SUMS` must list it too; the script doesn't yet.
-4. **Sign `SHA256SUMS`** on the offline computer that holds the release key, never on GitHub or in CI. Copy `SHA256SUMS` there, sign it with OpenSSL 3 (`openssl pkeyutl -sign -rawin -inkey <private key file> -in SHA256SUMS -out SHA256SUMS.sig`, which writes the 64 signature bytes the app expects), and bring `SHA256SUMS.sig` back to the release folder. The script never reads, asks for or stores the private key, which never leaves that computer, apart from its offline backup.
+   It then checks the zip as an update uses it (one top folder, both version strings, `constraints.txt`, the commit, under 50 MB) and prints the zip's SHA-256 and the next two steps. Once there's an installer (D5), `SHA256SUMS` must list it too; the script doesn't yet.
+
+   A checkout with anything untracked is refused, and switching the main checkout to the tag detaches it from `main`. A worktree of the tag avoids both: `git worktree add --detach <folder> vX.Y.Z`, then, in that folder, run `tools/release.py` with the main checkout's `.venv` Python (the script imports the code beside it, not the installed copy). Remove the worktree once the release is published (`git worktree remove <folder>`).
+4. **Sign `SHA256SUMS`** on the offline computer that holds the release key, as [Signing a release](#signing-a-release) says, never on GitHub, in CI or on a computer that's online. Only `SHA256SUMS` goes there, and only `SHA256SUMS.sig` comes back to the release folder. The script never reads, asks for or stores the private key, which never leaves that computer, apart from its offline backup.
 5. **Check** the folder: `.venv/Scripts/python tools/release.py verify <folder>`. It checks `SHA256SUMS.sig` with the app's own code (`selfupdate.signed_sums`) against `updates.RELEASE_KEY`, each line of `SHA256SUMS`, the SHA-256 of every file it lists, and the zip again, then names the files to attach. Any other file in the folder is named as one not to attach.
 6. **Publish.** Create the GitHub release for the tag as a draft and attach the three files `verify` named: the zip, `SHA256SUMS` and `SHA256SUMS.sig`. The script uploads nothing. Write the release's text for library staff. The app shows it as plain text under Options, so write it without Markdown that needs rendering. Say there when a stored format's number was raised or a setting's meaning changed. Then publish it, as a pre-release until 1.0. A draft is never offered to installs, so none sees the release before its files are attached.
 7. Check from an install of the version before that Options says "FOLIO-Exchange X.Y.Z is available." after "Check for updates", and, on an install made by `install.ps1`, that "Install X.Y.Z…" updates it and Options then says "Updated to X.Y.Z.".
 
-**The release key** (set 16 Nov 2026): the maintainer made the Ed25519 key pair offline (open question 6) and keeps the private half and its backup off GitHub; the 32 public bytes are in `updates.RELEASE_KEY`, and `tests/test_updates.py` repeats them, so a change takes two deliberate edits. A build with `None` there shows no Install button and never reaches the engine. On the offline computer, `openssl pkeyutl -verify -rawin -pubin -inkey <public key file> -in SHA256SUMS -sigfile SHA256SUMS.sig` makes the same signature check as step 5, with OpenSSL. An install can only get a new key from a version installed by hand, so the key changes only when it's lost or no longer trusted.
+**The release key** (set 16 Nov 2026): the maintainer made the Ed25519 key pair offline (open question 6) and keeps the private half and its backup off GitHub; the 32 public bytes are in `updates.RELEASE_KEY`, and `tests/test_updates.py` repeats them, so a change takes two deliberate edits. A build with `None` there shows no Install button and never reaches the engine. An install can only get a new key from a version installed by hand, so the key changes only when it's lost or no longer trusted.
+
+## Signing a release
+
+How the release key is kept and used (4 Dec 2026). The private key only ever sits on the offline computer. One small file goes to it and one comes back. The maintainer reads what they're about to sign, and the signature is checked twice: with OpenSSL on the offline computer, then with the app's own code by `verify`. A printed copy of this section stays with the offline computer.
+
+**Once**
+
+- **The offline computer** is never connected to a network once the key is on it, and has full-disk encryption (BitLocker or similar) and OpenSSL 3. `openssl version` must say 3.0 or later, since `-rawin` needs it; Git for Windows includes one. It holds the private key file (protected by a passphrase), the public key file and a signing log.
+- **Check the public key** once: `openssl pkey -pubin -in <public key file> -text -noout` prints 32 bytes after `pub:`, which must match the hex in `updates.RELEASE_KEY`.
+- **The backup** is a copy of the encrypted key file on a USB stick of its own, kept in a different place from the offline computer, with the passphrase kept apart from both. Who holds it is open question 6. Once a year, and after a new key is made, sign a test file with the backup copy and check it with the public key, so the backup is known to work before it's needed.
+- **A transfer stick**, labeled and used only for carrying `SHA256SUMS` over and `SHA256SUMS.sig` back. Not the backup's stick.
+
+**Each release**, between steps 3 and 5 of the checklist:
+
+1. On the online PC, copy only `SHA256SUMS` from the release folder to the transfer stick. The zip stays behind: the offline computer never needs it.
+2. On the offline computer, read it before signing: `type SHA256SUMS` shows one line per file, today just `folio-exchange-X.Y.Z.zip`, with the SHA-256 that `prepare` printed. Don't open it in an editor that might save it, since a changed byte makes the signature fail against the file that's attached.
+3. Sign it. OpenSSL asks for the passphrase:
+   `openssl pkeyutl -sign -rawin -inkey <private key file> -in SHA256SUMS -out SHA256SUMS.sig`
+4. Check it there: `openssl pkeyutl -verify -rawin -pubin -inkey <public key file> -in SHA256SUMS -sigfile SHA256SUMS.sig` must print `Signature Verified Successfully`, and `SHA256SUMS.sig` must be 64 bytes (`dir` shows it).
+5. Add a line to the signing log: the date, the version, the tag's commit and `openssl dgst -sha256 SHA256SUMS`.
+6. Copy only `SHA256SUMS.sig` to the transfer stick. Once it's in the release folder on the online PC, delete both files from the stick.
+7. Run step 5 of the checklist, `verify`. It checks the signature against the key built into the app, so a signature made with another key, or over another `SHA256SUMS`, is caught there too.
+
+**Never**
+
+- Sign on a computer that's online, in CI or on GitHub, even once.
+- Put the private key or its passphrase in GitHub, a cloud drive, an email or a chat, AI assistants included.
+- Sign a `SHA256SUMS` that `prepare` didn't make.
+- Sign again after `verify` fails, until it's clear why it failed.
+
+**If the key is lost or stolen**
+
+- **Lost**, backup included: no update can reach installs in the app until each one is updated by hand to a version with a new public key (`updates.RELEASE_KEY` and its copy in `tests/test_updates.py`). That's why the backup matters.
+- **Stolen**, or the passphrase leaked with a copy of the key file: sign nothing more with it, make a new key pair offline, and release a version with the new public key. Then publish a GitHub security advisory asking libraries to install that version by hand (`install.cmd -Ref vX.Y.Z`): until they do, their installs still trust the old key. The key alone can't reach installs, which download only from this repository's releases, but with the GitHub account it could.
+
+**Later, not built:** a CI job that runs `prepare` when a tag is pushed and prints the zip's SHA-256 would let the maintainer compare it with their own before signing, so a tampered online PC would show up. `git archive` can write different bytes under different versions of git, so a difference means finding out why before signing, not necessarily an attack.
 
 ## Tests
 
@@ -149,7 +187,7 @@ For each release. `tools/release.py` (2 Dec 2026) makes the release's files and 
 ## Risks
 
 - **A compromised release.** Someone who takes over the GitHub account could publish a release. The project's signature over `SHA256SUMS`, made with a key that never sits on GitHub, is the defense, from U1 on. SignPath's signature adds Windows' trust but not a tie to this project.
-- **The release key.** Lost, no update can be published until a version with a new public key is installed by hand; stolen, it can sign a bad update. It's kept offline with a backup, and the signing policy (U3) says who holds it and how it's replaced.
+- **The release key.** Lost, no update can be published until a version with a new public key is installed by hand; stolen, it can sign a bad update. It's kept offline with a backup. [Signing a release](#signing-a-release) says how it's used and what to do if it's lost or stolen; who holds the backup is open question 6.
 - **SmartScreen and antivirus** may flag a new, unsigned installer. Signing (D6) and the one-folder build reduce it. Until then, the release notes say how to get past SmartScreen once.
 - **A run during an update.** The process check, the marker and the quiet minutes cover the scheduled task and the command line.
 - **Proxies.** `requests` uses the system's proxy settings, but a proxy that needs a sign-in breaks the check. It fails quietly, and IT can turn checks off and deploy updates themselves.
@@ -165,4 +203,4 @@ For each release. `tools/release.py` (2 Dec 2026) makes the release's files and 
 3. **Where the check runs:** the tray and the window (recommended), or the tray only, so a PC without the tray never checks? _U0 took the recommended answer: both check, and share the one check a day. The maintainer to confirm._
 4. **Going back:** keep the previous installer and site copies (recommended), or point to the release page only?
 5. **Release notes:** the GitHub release text as written, or a short `CHANGES.md` section that the app shows? _U0 shows the GitHub release text as written, as plain text. The maintainer to confirm._
-6. **The release key:** who holds it, where it's kept offline, and who holds the backup? _Answered in part on 16 Nov 2026: the maintainer made the key, holds it offline, protected by a passphrase, and its public half is in `updates.RELEASE_KEY`. Who holds the backup is still open._
+6. **The release key:** who holds it, where it's kept offline, and who holds the backup? _Answered in part on 16 Nov 2026: the maintainer made the key, holds it offline, protected by a passphrase, and its public half is in `updates.RELEASE_KEY`. Who holds the backup is still open. Since 4 Dec 2026, [Signing a release](#signing-a-release) asks for it to be kept in a different place from the offline computer, with the passphrase apart from both._
