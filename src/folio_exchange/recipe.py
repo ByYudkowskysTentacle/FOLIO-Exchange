@@ -337,7 +337,7 @@ def validate_recipe(data: dict, where: str, *, shared: bool = True) -> list[str]
     names: list[str] = []
     formats: list[str] = []
     delimited: list[dict] = []
-    file_names: dict[str, str] = {}
+    file_names: dict[str, tuple[str, str]] = {}      # lower-cased file name -> (output, file name)
     if not isinstance(outputs, list) or not outputs:
         if shared or outputs is not None:
             c.add("outputs", "list one or more outputs")
@@ -357,10 +357,14 @@ def validate_recipe(data: dict, where: str, *, shared: bool = True) -> list[str]
             continue
         base = str(o.get("file_name", OUTPUT_DEFAULTS[fmt]["file_name"]))
         final = f"{base}.{'mrc' if fmt == 'marc21' else o.get('extension', 'csv')}"
-        if final in file_names:
-            c.add(f"{label}.file_name", f"{final} is also the file name of output {file_names[final]!r}; "
-                                        "each output needs its own file name")
-        file_names.setdefault(final, str(name))
+        # Compared without case: on Windows (and often at the vendor) A.csv and a.csv are one file.
+        if final.lower() in file_names:
+            other, other_final = file_names[final.lower()]
+            same = (f"{final} is also the file name of output {other!r}" if other_final == final else
+                    f"{final} and the file name of output {other!r}, {other_final}, differ only in case, so they "
+                    "are the same file on Windows")
+            c.add(f"{label}.file_name", f"{same}; each output needs its own file name")
+        file_names.setdefault(final.lower(), (str(name), final))
         formats.append(fmt)
         c.keys(o, OUTPUT_DEFAULTS[fmt], label)
         if "file_name" in o:

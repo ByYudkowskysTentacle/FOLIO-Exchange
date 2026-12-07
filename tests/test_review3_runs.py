@@ -135,3 +135,19 @@ def test_the_item_file_has_one_line_per_item_whatever_the_item_text(site, folio)
         "v. 2", "no. 3", "1999 2000")
     assert rows["B0001"]["Copy_number"] == "1" and rows["B0001"]["Number_of_pieces"] == "2"
     assert len(psv.read_text(encoding="utf-8").splitlines()) == len(rows) + 1    # header plus a line per item
+
+
+# ------------------------------------------------------- 18: output file names that differ only by case
+@pytest.mark.parametrize("file_name, extension", [("{prefix}_ITEMS_{date}", "psv"), ("{prefix}_items_{date}", "PSV")])
+def test_two_outputs_whose_file_names_differ_only_in_case_are_refused(file_name, extension):
+    import yaml
+
+    from folio_exchange.config import BUNDLED_RECIPES
+    from folio_exchange.recipe import validate_recipe
+
+    data = yaml.safe_load((BUNDLED_RECIPES / "chq-academic" / "1.0.0.yaml").read_text(encoding="utf-8"))
+    data["outputs"].append({"name": "copy", "format": "delimited", "file_name": file_name, "extension": extension,
+                            "columns": [{"header": "Item", "field": "item_id"}]})
+    problems = [p for p in validate_recipe(data, "x") if "outputs.copy.file_name" in p]
+    assert problems and "differ only in case, so they are the same file on Windows" in problems[0]
+    assert "each output needs its own file name" in problems[0]
