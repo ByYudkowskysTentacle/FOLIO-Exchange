@@ -250,11 +250,11 @@ class FolioClient:
                 raise _TransientLoginError(f"login returned HTTP 404, then HTTP {resp.status_code}")
             if resp.ok:
                 self._token = resp.headers.get("x-okapi-token")
-                self._expires = datetime.now(timezone.utc) + timedelta(days=1)
+                self._expires = self.server_now() + timedelta(days=1)
         elif resp.ok:
             self._token = self.session.cookies.get("folioAccessToken") or resp.headers.get("x-okapi-token")
             exp = (resp.json() or {}).get("accessTokenExpiration")
-            self._expires = _parse_dt(exp) or datetime.now(timezone.utc) + timedelta(minutes=10)
+            self._expires = _parse_dt(exp) or self.server_now() + timedelta(minutes=10)
         if not resp.ok and resp.status_code not in JUDGED:
             # No password was judged (the login module is missing or restarting, say during an upgrade): not a
             # refusal, so a later attempt may try again.
@@ -315,8 +315,10 @@ class FolioClient:
         return datetime.now(timezone.utc) + (self.clock_offset or timedelta(0))
 
     def _ensure_token(self) -> None:
+        # The expiry is FOLIO's time, so it is compared with FOLIO's clock: a computer whose clock runs ahead
+        # would otherwise log in again before every request.
         if self._token is None or (
-            self._expires is not None and datetime.now(timezone.utc) > self._expires - timedelta(seconds=60)
+            self._expires is not None and self.server_now() > self._expires - timedelta(seconds=60)
         ):
             self.login()
 
