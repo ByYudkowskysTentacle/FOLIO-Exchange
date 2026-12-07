@@ -83,6 +83,11 @@ class Cache:
         self.db.execute("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)", (key, value))
         self.db.commit()
 
+    def is_empty(self) -> bool:
+        """True when nothing was ever stored: no sync state, no reference data, no records."""
+        return not any(self.db.execute(f"SELECT 1 FROM {t} LIMIT 1").fetchone()  # noqa: S608 (fixed names)
+                       for t in ("meta", "refdata", "instances", "holdings", "items", "loans"))
+
     # --------------------------------------------------------------- refdata
     def replace_refdata(self, kind: str, records: Iterable[dict]) -> None:
         with self.db:

@@ -160,6 +160,15 @@ class History:
         self.db.commit()
         return int(cur.lastrowid)
 
+    def set_run_dir(self, run_id: int, run_dir: Path, *, folio_source: str | None = None) -> None:
+        """Name the folder of a run started before its folder was chosen (a run started before the sync)."""
+        self.db.execute("UPDATE runs SET run_dir=?, folio_source=? WHERE id=?", (str(run_dir), folio_source, run_id))
+        self.db.commit()
+
+    def stale_runs(self) -> list[dict]:
+        """Runs still 'running': under the run lock, ones a process left when it stopped (fail_stale's rows)."""
+        return self._query("SELECT * FROM runs WHERE status='running' ORDER BY id")
+
     def fail_stale(self) -> int:
         """Mark runs left 'running' by a crashed process as failed. Call only while holding the run lock."""
         n = self.db.execute(
