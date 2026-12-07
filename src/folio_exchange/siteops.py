@@ -17,16 +17,19 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import credentials, schedule
+from . import credentials, schedule, swaphelper
 from .config import SITE_FILE, load_site, read_yaml
 from .errors import ConfigError, FxError
 from .history import History
 from .lock import RunLock
-from .wintools import system_tool
 
 log = logging.getLogger(__name__)
 
 RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+# The folders an in-app update makes beside the program folder and removes: a site folder there with one of these
+# names would be removed with them.
+UPDATE_FOLDERS = frozenset(n.lower() for n in (swaphelper.NEW, swaphelper.OUTGOING, swaphelper.PREVIOUS,
+                                                swaphelper.FAILED))
 BAD_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 MAX_NAME = 80
 BUSY = ("Windows would not rename the folder because a file in it is open: another FOLIO-Exchange window or "
@@ -51,6 +54,8 @@ def name_problem(name: str) -> str | None:
         return f"Windows keeps {name!r} for itself; choose another name."
     if any(c in name for c in "%^!&"):
         return "Leave out % ^ ! and &: Command Prompt treats them specially, which breaks the launcher and the task."
+    if name.lower() in UPDATE_FOLDERS:
+        return f"An update uses {name!r} for its own folder and would remove it; choose another name."
     return None
 
 
@@ -135,38 +140,38 @@ def _move_logs(handlers: list[logging.FileHandler], old: Path, new: Path) -> Non
         h.baseFilename = os.path.abspath(new / Path(h.baseFilename).resolve().relative_to(old))
 
 
-def _task_exists(name: str, run: Callable[..., Any]) -> bool:
-    """Whether the scheduled task ``name`` is registered. No console window: the desktop app has none of its
-    own, so Windows would flash one up for schtasks."""
-    try:
-        done = run([system_tool("schtasks"), "/Query", "/TN", name], capture_output=True, timeout=30,
-                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return done.returncode == 0
-
-
 def task_registered(root: Path, run: Callable[..., Any] | None = None) -> bool | None:
     """Whether this site's scheduled task is registered with the Windows Task Scheduler (None elsewhere, where
-    the hourly start is a crontab line FOLIO-Exchange cannot see). Asks schtasks, so it can take a moment."""
+    the hourly start is a crontab line FOLIO-Exchange cannot see). Asks schtasks, so it can take a moment.
+    Only a task that runs this folder counts: the task is named after the folder alone, so one of the same name
+    may run another site's folder of the same name (or name no folder), and that one isn't this site's."""
     if platform.system() != "Windows":
         return None
-    return _task_exists(schedule.task_name(Path(root)), run or subprocess.run)
+    root = Path(root).resolve()
+    exists, runs = schedule.registered_site(root, run or subprocess.run)
+    return exists and runs is not None and schedule.same_folder(runs, root)
 
 
-def _carry_alert_secrets(site_alerts: dict, old: str, new: str) -> list[str]:
+def _carry_alert_secrets(site_alerts: dict, old: str, new: str) -> tuple[list[str], list[tuple[str, str]]]:
     """Copy the alert addresses stored in Credential Manager under the old folder name to the new one. The old
-    entries stay (another site with the same folder name elsewhere may share them); nothing is overwritten."""
-    carried = []
+    entries stay (another site with the same folder name elsewhere may share them); nothing is overwritten.
+    Returns what was copied, and (what, `secret set` name) for each the keyring refused: the folder has its new
+    name by then, so a refusal is reported, not raised."""
+    carried, refused = [], []
     for key, service, what in (("webhook", credentials.WEBHOOK_SERVICE, "alert webhook address"),
                                ("heartbeat", credentials.HEARTBEAT_SERVICE, "heartbeat address")):
         if site_alerts.get(key) != "keyring":
             continue
         value = credentials.resolve("keyring", service, old)
         if value and not credentials.resolve("keyring", service, new):
-            credentials.store(service, new, value)
+            try:
+                credentials.store(service, new, value)
+            except FxError as exc:
+                log.warning("Could not copy the %s to the new site name: %s", what, exc)
+                refused.append((what, key))
+                continue
             carried.append(what)
-    return carried
+    return carried, refused
 
 
 def _carry_launcher(old: Path, new: Path, folder: Path | None) -> list[str]:
@@ -242,10 +247,14 @@ def rename_site(root: Path, name: str, *, via: str, desktop: Path | None = None,
 
     site = load_site(new)
     notes: list[str] = []
-    carried = _carry_alert_secrets(site.alerts, root.name, new.name)
+    carried, refused = _carry_alert_secrets(site.alerts, root.name, new.name)
     if carried:
         notes.append(f"The {' and '.join(carried)} stored in Windows Credential Manager now also sit under the "
                      "new name.")
+    for what, secret in refused:
+        notes.append(f"The folder was renamed, but the {what} stored in Windows Credential Manager couldn't be "
+                     f"copied to the new name, so alerts can't use it yet. Store it again with "
+                     f"folio-exchange secret set {secret}.")
     from . import launcher
 
     for made in _carry_launcher(root, new, desktop if desktop is not None else launcher.desktop()):

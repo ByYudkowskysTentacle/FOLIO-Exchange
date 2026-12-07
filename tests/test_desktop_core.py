@@ -11,7 +11,7 @@ from sitekit import make_feed
 from test_setup import SFTP_PASSWORD, keyring  # noqa: F401 - the in-memory keyring fixture
 
 from folio_exchange import client as client_mod
-from folio_exchange import setupops, siteops, ui, views
+from folio_exchange import schedule, setupops, siteops, ui, views
 from folio_exchange.config import load_site, read_yaml
 from folio_exchange.desktop import model
 from folio_exchange.errors import ConfigError
@@ -200,11 +200,12 @@ def test_whether_the_task_is_registered_is_asked_of_schtasks_on_windows_only(tmp
 
     def run(argv, **kw):
         seen.append((argv, kw))
-        return types.SimpleNamespace(returncode=0)
+        xml = schedule.windows_task_xml((tmp_path / "Lib").resolve(), "folio-exchange.exe")
+        return types.SimpleNamespace(returncode=0, stdout=xml.encode("utf-16"))
 
     assert siteops.task_registered(tmp_path / "Lib", run=run) is True
     argv, kw = seen[0]
-    assert argv[1:] == ["/Query", "/TN", "FOLIO-Exchange (Lib)"] and "creationflags" in kw      # no console flashes
+    assert argv[1:] == ["/Query", "/TN", "FOLIO-Exchange (Lib)", "/XML"] and "creationflags" in kw  # no console
     assert siteops.task_registered(tmp_path / "Lib", run=lambda *a, **k: types.SimpleNamespace(returncode=1)) is False
 
 
