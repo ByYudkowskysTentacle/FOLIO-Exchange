@@ -380,6 +380,8 @@ def read_yaml(path, where=None) -> dict; def load_yaml_text(text) -> object   # 
 def reject_secrets(data, where) -> None       # ConfigError at the first SECRET_KEYS key, with its path
 def write_yaml(path, data, header="") -> None # atomic, UTF-8, keeps key order, refuses secret keys
 def merge(base, override) -> dict             # deep merge; lists and scalars replace
+def rewrite_key(path, key, value) -> None    # one top-level `key: value` line (also `key : value`),
+                                              # keeping the file's comments, the line's own included
 BUNDLED_RECIPES: Path
 ```
 

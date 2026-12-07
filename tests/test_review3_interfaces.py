@@ -436,3 +436,27 @@ def test_the_example_site_file_doesnt_forbid_the_read_account_for_writing():
 
     text = (Path(__file__).parent.parent / "examples" / "site.yaml").read_text(encoding="utf-8")
     assert "never folio.username" not in text and "one of its own is recommended" in text
+
+
+@pytest.mark.parametrize(("before", "after"), [
+    ("enabled: true   # paused at the vendor's request\n", "enabled: false   # paused at the vendor's request\n"),
+    ("enabled : true\n", "enabled: false\n"),
+    ("enabled\t: true # why\n", "enabled: false # why\n"),
+    ("enabled: # set by feeds pause\n", "enabled: false # set by feeds pause\n"),
+    ("enabled: 'a # b'  # kept\n", "enabled: false  # kept\n"),
+    ('enabled: "say \\"#\\""\n', "enabled: false\n"),
+    ("enabled: it's#not a comment\n", "enabled: false\n"),
+    ("enabled_too: true\n", "enabled_too: true\nenabled: false\n"),
+])
+def test_rewrite_key_keeps_the_comment_on_the_line(tmp_path, before, after):
+    """Regression: rewrite_key dropped a comment at the end of the line, and missed `enabled : true`, adding a
+    second enabled line below it (the last one wins when the file is read, but the file then says both)."""
+    from folio_exchange.config import rewrite_key
+
+    path = tmp_path / "feed.yaml"
+    path.write_text(f"# the feed\nuses: chq-academic@^1.0\n{before}schedule: weekly\n", encoding="utf-8")
+    rewrite_key(path, "enabled", "false")
+    expected = f"# the feed\nuses: chq-academic@^1.0\n{after}schedule: weekly\n"
+    if before.startswith("enabled_too"):
+        expected = f"# the feed\nuses: chq-academic@^1.0\nenabled_too: true\nschedule: weekly\nenabled: false\n"
+    assert path.read_text(encoding="utf-8") == expected
