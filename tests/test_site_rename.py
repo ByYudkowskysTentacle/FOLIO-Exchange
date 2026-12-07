@@ -29,6 +29,21 @@ def no_task(*_a, **_k):
     return types.SimpleNamespace(returncode=1)
 
 
+def task_of(site_root):
+    """schtasks as a fake: the task named after ``site_root`` runs that folder; any other name is not registered;
+    everything else succeeds."""
+    from folio_exchange import schedule
+
+    def run(args, **_k):
+        if "/Query" in args:
+            if args[args.index("/TN") + 1] != schedule.task_name(site_root):
+                return types.SimpleNamespace(returncode=1, stdout=b"")
+            xml = schedule.windows_task_xml(site_root, "folio-exchange.exe")
+            return types.SimpleNamespace(returncode=0, stdout=xml.encode("utf-16"))
+        return types.SimpleNamespace(returncode=0)
+    return run
+
+
 @pytest.mark.parametrize("name, why", [
     ("", "Enter a name"), ("a/b", "cannot contain"), ("a:b", "cannot contain"), ("lib.", "end with a full stop"),
     (" lib", "start or end with a space"), ("CON", "Windows keeps"), ("nul.txt", "Windows keeps"),
@@ -156,14 +171,15 @@ def test_the_apps_shortcut_comes_along(lib_site, tmp_path):
 def test_the_scheduled_task_is_named_with_the_commands_to_move_it(lib_site, monkeypatch, tmp_path):
     monkeypatch.setattr(siteops.platform, "system", lambda: "Windows")
     asked = []
+    fake = task_of(lib_site.resolve())
 
     def schtasks(args, **_k):
         asked.append(args)
-        return types.SimpleNamespace(returncode=0)
+        return fake(args, **_k)
 
     monkeypatch.setenv("FOLIO_EXCHANGE_SITE", str(lib_site.resolve()))
     res = siteops.rename_site(lib_site, "Lakeside", via="ui", desktop=tmp_path, run=schtasks)
-    assert asked == [[system_tool("schtasks"), "/Query", "/TN", f"FOLIO-Exchange ({lib_site.name})"]]
+    assert asked == [[system_tool("schtasks"), "/Query", "/TN", f"FOLIO-Exchange ({lib_site.name})", "/XML"]]
     task = res["task"]
     assert task["old"] == f"FOLIO-Exchange ({lib_site.name})" and task["new"] == "FOLIO-Exchange (Lakeside)"
     assert "schedule --register" in task["register"] and "Lakeside" in task["register"]
@@ -178,10 +194,11 @@ def test_the_command_line_renames_registers_and_removes_the_old_task(lib_site, m
     monkeypatch.setattr(siteops.platform, "system", lambda: "Windows")
     monkeypatch.setattr(cli.platform, "system", lambda: "Windows")
     calls = []
+    fake = task_of(lib_site.resolve())
 
     def schtasks(args, **_k):
         calls.append(list(args))
-        return types.SimpleNamespace(returncode=0)
+        return fake(args, **_k)
 
     answers = iter(["y", "y"])
     monkeypatch.setattr("builtins.input", lambda _p: next(answers))
@@ -191,8 +208,9 @@ def test_the_command_line_renames_registers_and_removes_the_old_task(lib_site, m
     assert "Renamed." in out and "Removed the old task." in out
     schtasks = system_tool("schtasks")
     assert calls[0][:2] == [schtasks, "/Query"]
-    assert calls[1][:3] == [schtasks, "/Create", "/TN"] and "FOLIO-Exchange (Lakeside)" in calls[1]
-    assert calls[2] == [schtasks, "/Delete", "/TN", f"FOLIO-Exchange ({lib_site.name})", "/F"]
+    assert calls[1] == [schtasks, "/Query", "/TN", "FOLIO-Exchange (Lakeside)", "/XML"]    # no other site's task
+    assert calls[2][:3] == [schtasks, "/Create", "/TN"] and "FOLIO-Exchange (Lakeside)" in calls[2]
+    assert calls[3] == [schtasks, "/Delete", "/TN", f"FOLIO-Exchange ({lib_site.name})", "/F"]
 
 
 def test_the_command_line_asks_first(lib_site, monkeypatch, capsys):

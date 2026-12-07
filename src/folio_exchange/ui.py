@@ -30,6 +30,7 @@ release) run one at a time through ``jobs.py``, so the desktop app shares both. 
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import hmac
 import json
@@ -173,6 +174,9 @@ class App:
         self.show = show or _print_link              # puts a link in front of the person: "browser" or "window"
         self.last_launch = float("-inf")
         self.challenges: dict[str, float] = {}       # launch challenges from /api/whoami, and when each expires
+        # The last release summary shown for each feed: a release is checked against it here, never against a
+        # copy the browser sends back, so a run that failed after it was shown still refuses the older files.
+        self.shown_releases: dict[str, dict] = {}
         self.lock = threading.Lock()
         self.jobs = jobs or Jobs()                   # shared with another interface in this process, if given
         self.port = 0
@@ -356,7 +360,10 @@ class App:
             if action in ("pause", "resume"):
                 return views.set_enabled(root, name, action == "resume", via="ui")
             if action == "release-preview":
-                return views.release_summary(root, name)
+                summary = views.release_summary(root, name)
+                with self.lock:
+                    self.shown_releases[name] = copy.deepcopy(summary)
+                return summary
             if action == "preview":
                 n = int(body.get("instances", 25))      # not a number: a bad request, before any job starts
 
@@ -372,9 +379,14 @@ class App:
                 run_dir = body.get("run_dir")
                 if not run_dir:
                     raise ConfigError("Say which run to release.")
+                with self.lock:
+                    shown = copy.deepcopy(self.shown_releases.get(name))
+                if not shown:
+                    raise ConfigError("Nothing was sent. Choose \"Review and send…\" to see what would be sent "
+                                      "first.")
 
                 def work():
-                    return views.release(root, name, run_dir)
+                    return views.release(root, name, run_dir, expected=shown)
             return self.jobs.start(action, name, work).as_dict()
         raise LookupError("Not found")
 

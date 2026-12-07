@@ -940,7 +940,8 @@ def cmd_schedule(args) -> int:
 
 def _register_task(args, run=None, root: Path | None = None) -> int:
     """Register the hourly `run --due` with the Windows Task Scheduler. schtasks asks for the Windows password
-    itself; nothing here sees it. Works before the site is set up (the runs find nothing due until then)."""
+    itself; nothing here sees it. Works before the site is set up (the runs find nothing due until then). Refuses,
+    changing nothing, when a task of the same name runs another site's folder (``schedule.task_clash``)."""
     import getpass
     import os
     import subprocess
@@ -956,6 +957,10 @@ def _register_task(args, run=None, root: Path | None = None) -> int:
         return 0
     import tempfile
 
+    clash = schedule.task_clash(root, run)       # another site's folder of the same name has the task's name
+    if clash:
+        print(clash)
+        return 1
     user = f"{os.environ.get('USERDOMAIN', '')}\\{getpass.getuser()}".lstrip("\\")
     print(f"Registering \"{schedule.task_name(root)}\": every hour at minute 7, as {user}, also on battery power. "
           "Windows asks for that user's password, so the task can run while nobody is signed in.")

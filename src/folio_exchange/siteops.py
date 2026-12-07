@@ -255,7 +255,10 @@ def rename_site(root: Path, name: str, *, via: str, desktop: Path | None = None,
 
     places.rename_watched(root, new)
     task = None
-    if platform.system() == "Windows" and _task_exists(old_task, run or subprocess.run):
+    # Only a task that runs this folder is its old task: one of the same name may run another site's folder of
+    # the same name, and must be neither reported nor removed as this site's.
+    exists, runs = schedule.registered_site(root, run or subprocess.run)
+    if exists and runs is not None and schedule.same_folder(runs, root):
         exe = launcher.program_path()
         task = {"old": old_task, "new": schedule.task_name(new),
                 "register": schedule.register_command(new, exe, "cmd"),
