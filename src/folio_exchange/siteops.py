@@ -160,19 +160,26 @@ def task_registered(root: Path, run: Callable[..., Any] | None = None) -> bool |
     return _task_exists(schedule.task_name(Path(root)), run or subprocess.run)
 
 
-def _carry_alert_secrets(site_alerts: dict, old: str, new: str) -> list[str]:
+def _carry_alert_secrets(site_alerts: dict, old: str, new: str) -> tuple[list[str], list[tuple[str, str]]]:
     """Copy the alert addresses stored in Credential Manager under the old folder name to the new one. The old
-    entries stay (another site with the same folder name elsewhere may share them); nothing is overwritten."""
-    carried = []
+    entries stay (another site with the same folder name elsewhere may share them); nothing is overwritten.
+    Returns what was copied, and (what, `secret set` name) for each the keyring refused: the folder has its new
+    name by then, so a refusal is reported, not raised."""
+    carried, refused = [], []
     for key, service, what in (("webhook", credentials.WEBHOOK_SERVICE, "alert webhook address"),
                                ("heartbeat", credentials.HEARTBEAT_SERVICE, "heartbeat address")):
         if site_alerts.get(key) != "keyring":
             continue
         value = credentials.resolve("keyring", service, old)
         if value and not credentials.resolve("keyring", service, new):
-            credentials.store(service, new, value)
+            try:
+                credentials.store(service, new, value)
+            except FxError as exc:
+                log.warning("Could not copy the %s to the new site name: %s", what, exc)
+                refused.append((what, key))
+                continue
             carried.append(what)
-    return carried
+    return carried, refused
 
 
 def _carry_launcher(old: Path, new: Path, folder: Path | None) -> list[str]:
@@ -248,10 +255,14 @@ def rename_site(root: Path, name: str, *, via: str, desktop: Path | None = None,
 
     site = load_site(new)
     notes: list[str] = []
-    carried = _carry_alert_secrets(site.alerts, root.name, new.name)
+    carried, refused = _carry_alert_secrets(site.alerts, root.name, new.name)
     if carried:
         notes.append(f"The {' and '.join(carried)} stored in Windows Credential Manager now also sit under the "
                      "new name.")
+    for what, secret in refused:
+        notes.append(f"The folder was renamed, but the {what} stored in Windows Credential Manager couldn't be "
+                     f"copied to the new name, so alerts can't use it yet. Store it again with "
+                     f"folio-exchange secret set {secret}.")
     from . import launcher
 
     for made in _carry_launcher(root, new, desktop if desktop is not None else launcher.desktop()):

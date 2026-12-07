@@ -323,3 +323,34 @@ def test_a_site_folder_named_like_an_update_folder_is_refused(name):
     folder is removed by an in-app update, yet name_problem allowed the name."""
     assert "update" in siteops.name_problem(name)
     assert siteops.name_problem("program.notes") is None and siteops.name_problem("program") is None
+
+
+# ------------------------------------------------------------ 24: a keyring refusal after the folder was renamed
+def test_a_keyring_refusal_after_the_rename_says_the_folder_was_renamed(site, tmp_path, monkeypatch):
+    """Regression (review 3, finding 24): a keyring that refused to store the alert address under the new name,
+    after os.rename, made the rename report as failed though the folder already had its new name."""
+    import sys
+    import types
+
+    from sitekit import site_data
+
+    stored = {(credentials.WEBHOOK_SERVICE, site.name): "https://hooks.example/abc"}
+
+    def refuse(*_a):
+        raise RuntimeError("the keyring backend stopped answering")
+
+    monkeypatch.setitem(sys.modules, "keyring", types.SimpleNamespace(
+        get_password=lambda s, u: stored.get((s, u)), set_password=refuse,
+        get_keyring=lambda: types.SimpleNamespace(priority=5)))
+    monkeypatch.setattr(siteops.platform, "system", lambda: "Linux")
+    make_feed(site, delivery={"transport": "local", "directory": str(site.parent / "vendor-drop")})
+    data = site_data(load_site(site).folio["base_url"])
+    data["alerts"] = {"on": "failure", "webhook": "keyring"}
+    write_yaml(site / "site.yaml", data)
+    res = siteops.rename_site(site, "Lakeside", via="cli", desktop=tmp_path / "no-desktop",
+                              run=lambda *a, **k: types.SimpleNamespace(returncode=1, stdout=b""))
+    new = site.parent / "Lakeside"
+    assert res["root"] == str(new.resolve()) and new.is_dir() and not site.exists()
+    note = next(n for n in res["notes"] if "couldn't be copied" in n)
+    assert note.startswith("The folder was renamed") and "alert webhook address" in note
+    assert "secret set webhook" in note and "hooks.example" not in " ".join(res["notes"])
