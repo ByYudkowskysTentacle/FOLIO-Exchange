@@ -344,3 +344,29 @@ def test_init_removes_the_saved_key_when_the_feed_stops_using_it(tmp_path, folio
     d = _feed(root)["delivery"]
     assert d["transport"] == transport[0] and "private_key" not in d
     assert not key.exists()
+
+
+# ------------------------------------------------------------------ 24: check probes what the enabled feeds need
+def test_check_probes_only_what_the_enabled_feeds_need(site, monkeypatch, capsys):
+    """Regression: `check` probed the reads of paused feeds too; the page and design.md say enabled feeds only. A
+    feed named on the command line is probed even when paused, since the person asked for it."""
+    import yaml
+    from sitekit import make_feed, write_yaml
+
+    from folio_exchange import cli
+    from folio_exchange.config import BUNDLED_RECIPES
+
+    data = yaml.safe_load((BUNDLED_RECIPES / "chq-academic" / "1.0.0.yaml").read_text(encoding="utf-8"))
+    data["version"] = "2.0.0"
+    data["changelog"] = [{"version": "2.0.0", "date": "2026-12-07", "changes": "No MARC"}]
+    data["reads"] = [r for r in data["reads"] if r != "marc"]
+    write_yaml(site / "recipes" / "chq-academic" / "2.0.0.yaml", data)
+    make_feed(site, "nomarc", uses="chq-academic@^2.0", file_prefix="nomarc")
+    assert cli.main(["-s", str(site), "feeds", "pause", "chq"]) == 0   # chq-academic 1.0 reads MARC
+    asked = []
+    real = cli.probe
+    monkeypatch.setattr(cli, "probe", lambda client, names: asked.append(set(names)) or real(client, names))
+    assert cli.main(["-s", str(site), "check"]) == 0, capsys.readouterr()
+    assert cli.main(["-s", str(site), "check", "chq"]) == 0
+    assert "marc" not in asked[0] and asked[0] == set(data["reads"])
+    assert "marc" in asked[1]

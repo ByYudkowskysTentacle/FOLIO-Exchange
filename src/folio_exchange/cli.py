@@ -165,7 +165,10 @@ def cmd_check(args) -> int:
     client = runner.client_for(site)
     client.connect()
     print(f"Logged in to {client.base_url} (tenant {client.tenant}) as {client.username}")
-    needed = set().union(*(set(f.reads) for f in chosen)) if chosen else set(reads.READS)
+    # What the enabled feeds need, as on the page (views.check_connection); a feed named on the command line is
+    # probed even when paused, since the person asked for it. No such feed: everything FOLIO-Exchange reads.
+    probed = chosen if args.feed else [f for f in chosen if f.enabled]
+    needed = set().union(*(set(f.reads) for f in probed)) if probed else set(reads.READS)
     results = probe(client, needed)
     for r in results:
         label = f"{r['name']} ({r['path']})"
