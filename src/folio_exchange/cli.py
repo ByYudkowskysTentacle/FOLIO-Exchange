@@ -297,7 +297,12 @@ def cmd_run(args) -> int:
     if new is not None and new.is_dir():
         print(f"{new} is not set up yet (no {SITE_FILE}), so nothing is due. Open the page to set it up.")
         return 0
-    site = _site(args)
+    try:
+        site = _site(args)
+    except FxError as exc:
+        if args.due:
+            _unloadable_pass(args, exc)
+        raise
     if not args.due:
         return _run(args, site)
     started = datetime.now(timezone.utc)
@@ -329,6 +334,32 @@ def cmd_run(args) -> int:
         notify.heartbeat(site.alerts, site.name)
 
 
+def default_site_dir(root: Path, kind: str) -> Path:
+    """A site's ``data`` or ``logs`` folder when its site.yaml doesn't load: the default place under the site."""
+    from .config import SITE_DEFAULTS
+
+    return root / SITE_DEFAULTS["paths"][kind]
+
+
+def _unloadable_pass(args, exc: FxError) -> None:
+    """A scheduled pass on a site whose site.yaml doesn't load (a hand edit broke it). Nothing can run and no
+    alert can be sent without the settings, so the failed pass is noted where `check`, the page and the app read
+    the last pass (last-pass.json in the default data folder), and the reason goes to the log there too."""
+    try:
+        root = find_site(args.site)
+    except FxError:
+        return                                 # no site folder at all: main says so
+    lock = default_site_dir(root, "data") / "run.lock"
+    started = datetime.now(timezone.utc)
+    try:
+        feedops.mark_pass_start(lock, started)
+        feedops.mark_pass_end(lock, started, f"{type(exc).__name__}: {exc}")
+    except OSError as err:
+        log.warning("Couldn't note this scheduled pass beside the run lock: %s", err)
+    log.error("The scheduled pass didn't run because %s doesn't load. No feed ran and no alert could be sent. "
+              "Fix the file; `folio-exchange check` shows the problem.", root / SITE_FILE)
+
+
 def _pass_failed(site: Site, exc: Exception, error: str, previous: dict) -> bool:
     """Alert that a scheduled pass failed, without needing the run history. The same failure as the last pass's,
     already alerted, is not sent again every hour. Returns whether the alert went (now or before)."""
@@ -349,7 +380,8 @@ def _lock_busy(site: Site, exc: LockBusy, feeds: list[Feed]) -> int:
     """A scheduled pass found the site's lock taken: skip this hour. When one run (a manual run or a release
     that stalled, a stuck process) has held it for hours while some feed is due, alert once for that run. A
     scheduled pass that stalls never meets this (Task Scheduler starts no second one): `check` and the page say
-    it is stuck, the heartbeat stops, and once the task's 12-hour limit ends it the next pass reports it."""
+    it is stuck, the heartbeat stops, and once the task's 12-hour limit ends it the next pass reports it
+    (``runner.start_pass``: its runs were started before the sync, so even one ended during the sync is found)."""
     log.info("%s Skipping this hour; the next start will catch up.", exc)
     since = feedops.run_started(site.lock_path)
     now = datetime.now(timezone.utc)
@@ -908,7 +940,8 @@ def cmd_schedule(args) -> int:
 
 def _register_task(args, run=None, root: Path | None = None) -> int:
     """Register the hourly `run --due` with the Windows Task Scheduler. schtasks asks for the Windows password
-    itself; nothing here sees it. Works before the site is set up (the runs find nothing due until then)."""
+    itself; nothing here sees it. Works before the site is set up (the runs find nothing due until then). Refuses,
+    changing nothing, when a task of the same name runs another site's folder (``schedule.task_clash``)."""
     import getpass
     import os
     import subprocess
@@ -924,6 +957,10 @@ def _register_task(args, run=None, root: Path | None = None) -> int:
         return 0
     import tempfile
 
+    clash = schedule.task_clash(root, run)       # another site's folder of the same name has the task's name
+    if clash:
+        print(clash)
+        return 1
     user = f"{os.environ.get('USERDOMAIN', '')}\\{getpass.getuser()}".lstrip("\\")
     print(f"Registering \"{schedule.task_name(root)}\": every hour at minute 7, as {user}, also on battery power. "
           "Windows asks for that user's password, so the task can run while nobody is signed in.")
@@ -1164,6 +1201,19 @@ HANDLERS = {
 NO_SITE = {"init", "fields", "recipes", "app"}       # app sets up its own log, for the site it opens
 
 
+def _logs_dir(named: str | None) -> Path | None:
+    """The site's log folder; the default one under the site folder when site.yaml doesn't load, so a failure of
+    the hourly task (whose console output nobody sees) still reaches the log; None with no site folder."""
+    try:
+        root = find_site(named)
+    except FxError:
+        return None
+    try:
+        return load_site(root).logs_dir
+    except FxError:
+        return default_site_dir(root, "logs")
+
+
 def main(argv: list[str] | None = None) -> int:
     _utf8_console()
     parser = build_parser()
@@ -1178,13 +1228,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0                                 # the next hourly start catches up
         print(updating.UPDATING, file=sys.stderr)
         return 1
-    logs_dir = None
-    if args.command not in NO_SITE:
-        try:
-            logs_dir = load_site(find_site(args.site)).logs_dir
-        except FxError:
-            logs_dir = None
-    setup_logging(logs_dir, args.verbose)
+    setup_logging(_logs_dir(args.site) if args.command not in NO_SITE else None, args.verbose)
     try:
         return HANDLERS[args.command](args)
     except KeyboardInterrupt:

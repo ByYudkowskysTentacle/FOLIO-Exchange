@@ -486,8 +486,12 @@ def _run_wizard(root: Path, p: Prompter, *, library: RecipeLibrary | None,
         d = {"transport": "local", "directory": p.ask("Folder to copy the files into", d.get("directory"),
                                                       folder_ok)}
     elif transport == "sftp":
-        old_server = (d.get("host"), int(d.get("port") or 22))
-        d["host"] = p.ask("SFTP server name (from the vendor)", d.get("host"), _required)
+        # Server names are compared without regard to case and stored lower-cased; a saved name that differs only
+        # in case is kept as saved, so its stored password is still found and its destination is unchanged.
+        old_host = str(d.get("host") or "").strip()
+        old_server = (old_host.lower(), int(d.get("port") or 22))
+        host = p.ask("SFTP server name (from the vendor)", d.get("host"), _required).strip().lower()
+        d["host"] = old_host if old_host.lower() == host else host
         d["port"] = int(p.ask("Port", str(d.get("port") or 22),
                               lambda a: None if a.isdigit() else "Enter a number, usually 22."))
         d["username"] = p.ask("SFTP user name (from the vendor)", d.get("username"), _required)
@@ -507,7 +511,7 @@ def _run_wizard(root: Path, p: Prompter, *, library: RecipeLibrary | None,
         if offered:
             # The key pinned for this server before, if the server still offers it. A server that no longer offers
             # it gets no "don't have the vendor's value" answer: a different key can mean the wrong server.
-            old_pin = d.get("host_key_fingerprint") if old_server == (d["host"], d["port"]) else None
+            old_pin = d.get("host_key_fingerprint") if old_server == (d["host"].lower(), d["port"]) else None
             pinned_before = next((k for k in offered if old_pin and k["sha256"] == old_pin), None)
             was_confirmed = pinned_before is not None and d.get("host_key_confirmed", True) is not False
             changed = bool(old_pin) and pinned_before is None

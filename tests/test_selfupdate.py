@@ -95,17 +95,22 @@ class Offline:
         raise AssertionError("nothing should be downloaded")
 
 
-def fake_env(folder: Path, version: str) -> None:
+def fake_env(folder: Path, version: str, newline: str = "\r\n") -> None:
     scripts = swaphelper.scripts_dir(folder)
     scripts.mkdir(parents=True, exist_ok=True)
     (folder / "pyvenv.cfg").write_text(f"home = {folder.parent / 'base'}\n", encoding="utf-8")
     swaphelper.env_python(folder).write_text("fake", encoding="utf-8")
     for exe in (swaphelper.program_exe(folder), scripts / swaphelper.app_exe_name()):
-        exe.write_bytes(launcher(folder))
+        exe.write_bytes(launcher(folder, newline=newline))
     (folder / "VERSION").write_text(version, encoding="utf-8")
 
 
-def launcher(env: Path, python: str | None = None) -> bytes:
+# How pip ends a Windows command's #! line: newer pips write "\r\n"; pip 24.2 and older (distlib 0.3.8) write
+# "\n" and then the system's line end, so "\n\r\n" comes before the zip.
+LAUNCHER_LINE_ENDS = ("\r\n", "\n\r\n")
+
+
+def launcher(env: Path, python: str | None = None, newline: str = "\r\n") -> bytes:
     """A pip command as pip makes it: on Windows a launcher, a #! line naming the environment's Python and a
     zip of the script; elsewhere a text script with that #! line."""
     python = python or str(swaphelper.env_python(env))
@@ -114,7 +119,7 @@ def launcher(env: Path, python: str | None = None) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
         z.writestr("__main__.py", "import sys\n")
-    return b"MZ launcher stub #!not-this\n" + f'#!"{python}"\r\n'.encode() + buf.getvalue()
+    return b"MZ launcher stub #!not-this\n" + f'#!"{python}"{newline}'.encode() + buf.getvalue()
 
 
 class Builder:
@@ -825,10 +830,12 @@ def test_parent_pids_finds_this_process_parent():
     assert swaphelper.parent_pids().get(os.getpid()) == os.getppid()
 
 
-def test_commands_are_pointed_at_the_program_folder_before_the_swap(tmp_path):
+@pytest.mark.parametrize("newline", LAUNCHER_LINE_ENDS)
+def test_commands_are_pointed_at_the_program_folder_before_the_swap(tmp_path, newline):
     new, final = tmp_path / "program.new", tmp_path / "program"
-    fake_env(new, NEW)
-    (swaphelper.scripts_dir(new) / ("pip.exe" if os.name == "nt" else "pip")).write_bytes(launcher(new))
+    fake_env(new, NEW, newline)
+    (swaphelper.scripts_dir(new) / ("pip.exe" if os.name == "nt" else "pip")).write_bytes(launcher(new,
+                                                                                                    newline=newline))
     (swaphelper.scripts_dir(new) / "activate.bat").write_text("set X=1\n", encoding="utf-8")
     changed = selfupdate.retarget_scripts(new, final)
     assert set(changed) == {swaphelper.program_exe(new).name, swaphelper.app_exe_name(),

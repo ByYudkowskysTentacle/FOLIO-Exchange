@@ -7,10 +7,15 @@ missed slot.
 """
 from __future__ import annotations
 
+import os
+import platform
 import re
+import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from .errors import ConfigError
@@ -347,6 +352,83 @@ def windows_task_args(site_root: Path, xml_file: Path | str, user: str | None = 
     password, once."""
     args = [system_tool("schtasks"), "/Create", "/TN", task_name(Path(site_root).resolve()), "/XML", str(xml_file)]
     return args + (["/RU", user, "/RP", "*"] if user else []) + ["/F"]
+
+
+_SITE_ARG = re.compile(r'--site\s+(?:"([^"]*)"|(\S+))')
+
+
+def task_site(definition: str) -> Path | None:
+    """The site folder a task runs, from its definition (``schtasks /Query /XML``), or None when it names none."""
+    from xml.sax.saxutils import unescape
+
+    m = re.search(r"<Arguments>(.*?)</Arguments>", definition, re.S)
+    found = _SITE_ARG.search(unescape(m.group(1), {"&quot;": '"', "&apos;": "'"}) if m else "")
+    if not found:
+        return None
+    text = found.group(1) if found.group(1) is not None else found.group(2)
+    # win_quote doubles the backslashes before the closing quote (C:\ is written "C:\\"); a path holds no quote
+    text = re.sub(r"(\\+)$", lambda b: b.group(1)[:max(1, len(b.group(1)) // 2)], text)
+    return Path(text) if text else None
+
+
+def _decoded(out: bytes | str | None) -> str:
+    if isinstance(out, str) or out is None:
+        return out or ""
+    if out[:2] in (b"\xff\xfe", b"\xfe\xff") or b"\x00" in out[:200]:
+        return out.decode("utf-16", errors="replace")
+    for encoding in ("utf-8", "oem", "mbcs"):
+        try:
+            return out.decode(encoding)
+        except (UnicodeDecodeError, LookupError):
+            continue
+    return out.decode("latin-1")
+
+
+def same_folder(a: Path, b: Path) -> bool:
+    def norm(p: Path) -> str:
+        try:
+            p = Path(p).resolve()
+        except OSError:
+            pass
+        return os.path.normcase(os.path.normpath(str(p)))
+    return norm(a) == norm(b)
+
+
+def registered_site(site_root: Path, run: Callable[..., Any] | None = None) -> tuple[bool, Path | None]:
+    """Whether a task with this site's name is registered, and the site folder it runs (None when its definition
+    names none). Asks ``schtasks /Query`` through ``run``, with no console window; (False, None) off Windows or
+    when schtasks can't be asked."""
+    if platform.system() != "Windows":
+        return False, None
+    try:
+        done = (run or subprocess.run)([system_tool("schtasks"), "/Query", "/TN", task_name(Path(site_root).resolve()),
+                                        "/XML"], capture_output=True, timeout=30,
+                                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError):
+        return False, None
+    if done.returncode != 0:
+        return False, None                               # no task of that name
+    return True, task_site(_decoded(getattr(done, "stdout", None)))
+
+
+def task_clash(site_root: Path, run: Callable[..., Any] | None = None) -> str | None:
+    """Why registering this site's task would replace another site's, or None. The task is named after the
+    folder alone, so two sites in folders of the same name share a name: registering one would silently replace
+    the other's task and stop its feeds and alerts. A task that runs this same folder may be replaced. None off
+    Windows, where nothing is registered."""
+    root = Path(site_root).resolve()
+    name = task_name(root)
+    exists, other = registered_site(root, run)
+    if not exists or (other is not None and same_folder(other, root)):
+        return None
+    if other is None:
+        return (f"A scheduled task named \"{name}\" already exists, and it doesn't say which site folder it runs. "
+                "Registering would replace it, so nothing was changed. If it isn't another site's task, remove it "
+                f"with schtasks /Delete /TN \"{name}\" /F and register again.")
+    return (f"The scheduled task \"{name}\" already runs the site in {other}, whose folder has the same name as "
+            "this one. Registering would replace it and stop that site's feeds and alerts, so nothing was "
+            "changed. Rename this site's folder with folio-exchange rename-site, which registers its task "
+            "under the new name.")
 
 
 def os_helpers(site_root: Path, system: str) -> dict[str, str]:

@@ -521,13 +521,50 @@ function Select-SiteName([string]$Root) {
 
 # ---------------------------------------------------------------- other checks
 
+function Get-RealPath([string]$Path) {
+    # $Path with each junction or symbolic link in it followed, as Windows names a running program's file. A
+    # part that cannot be read is kept as it is; a loop of links stops after 40 steps.
+    $full = $Path.TrimEnd('\')
+    for ($step = 0; $step -lt 40; $step++) {
+        if ($full -match ':$') { return $full }      # a drive's root
+        $probe = $full
+        $rest = ''
+        $changed = $false
+        while ($probe) {
+            $item = $null
+            try { $item = Get-Item -LiteralPath $probe -Force -ErrorAction Stop } catch { $item = $null }
+            if ($item -and ($item.LinkType -eq 'Junction' -or $item.LinkType -eq 'SymbolicLink') -and $item.Target) {
+                $target = [string](@($item.Target)[0])
+                if (-not [System.IO.Path]::IsPathRooted($target)) { $target = Join-Path (Split-Path -Parent $probe) $target }
+                $full = [System.IO.Path]::GetFullPath($target.TrimEnd('\') + $rest).TrimEnd('\')
+                $changed = $true
+                break
+            }
+            $parent = [System.IO.Path]::GetDirectoryName($probe)
+            if (-not $parent -or $parent -eq $probe) { break }
+            $rest = '\' + [System.IO.Path]::GetFileName($probe) + $rest
+            $probe = $parent
+        }
+        if (-not $changed) { return $full }
+    }
+    return $Path.TrimEnd('\')
+}
+
 function Get-RunningCopies([string]$Folder) {
     # FOLIO-Exchange processes started from this program folder: the page, the app, the tray, or a scheduled run.
-    $prefix = $Folder.TrimEnd('\') + '\'
+    # A process's path is the one it was started by, so when the folder or one above it is a junction (a profile
+    # moved to another drive, say), both the folder and the path are compared as given and with junctions followed.
+    $prefixes = @(($Folder.TrimEnd('\') + '\'), ((Get-RealPath $Folder) + '\'))
     foreach ($process in @(Get-Process -Name 'folio-exchange', 'folio-exchange-app', 'python', 'pythonw' -ErrorAction SilentlyContinue)) {
         $file = $null
         try { $file = $process.Path } catch { $file = $null }
-        if ($file -and $file.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) { $process }
+        if (-not $file) { continue }
+        foreach ($path in @($file, (Get-RealPath $file))) {
+            if (@($prefixes | Where-Object { $path.StartsWith($_, [System.StringComparison]::OrdinalIgnoreCase) }).Count -gt 0) {
+                $process
+                break
+            }
+        }
     }
 }
 

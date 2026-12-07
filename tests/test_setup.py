@@ -506,7 +506,9 @@ def test_register_runs_schtasks_with_the_exact_task(tmp_path, monkeypatch, capsy
     monkeypatch.setattr("platform.system", lambda: "Windows")
     args = build_parser().parse_args(["-s", str(tmp_path), "schedule", "--register"])
 
-    def run(argv):
+    def run(argv, **_k):
+        if "/Query" in argv:                                          # no task of that name yet
+            return types.SimpleNamespace(returncode=1, stdout=b"")
         seen.append((argv, Path(argv[argv.index("/XML") + 1]).read_text(encoding="utf-16")))
         return types.SimpleNamespace(returncode=0)
 
@@ -516,7 +518,7 @@ def test_register_runs_schtasks_with_the_exact_task(tmp_path, monkeypatch, capsy
     assert argv[argv.index("/RP") + 1] == "*" and argv[-1] == "/F"
     assert f'<Arguments>--site "{tmp_path.resolve()}" run --due</Arguments>' in xml
     assert not Path(argv[argv.index("/XML") + 1]).exists()            # the definition is not left behind
-    assert _register_task(args, run=lambda argv: types.SimpleNamespace(returncode=1)) == 1
+    assert _register_task(args, run=lambda argv, **_k: types.SimpleNamespace(returncode=1)) == 1
     assert "did not register" in capsys.readouterr().out
 
 

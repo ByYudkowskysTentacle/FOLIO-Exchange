@@ -87,9 +87,29 @@ class ProcessListError(OSError):
     """The list of running programs couldn't be read, which must never read as "nothing is running"."""
 
 
-def _inside(path: str, folder: Path) -> bool:
-    prefix = os.path.normcase(os.path.abspath(str(folder))).rstrip("\\/") + os.sep
-    return os.path.normcase(os.path.abspath(path)).startswith(prefix)
+def _real(path: str) -> str:
+    try:
+        return os.path.realpath(path)
+    except (OSError, ValueError):
+        return os.path.abspath(path)
+
+
+def _prefixes(folder: Path) -> tuple[str, ...]:
+    """``folder`` as given and with its junctions and links followed, each ending in a separator. Windows names a
+    running program's file by its real path, so a folder reached through a junction must be compared that way."""
+    out: list[str] = []
+    for p in (os.path.abspath(str(folder)), _real(str(folder))):
+        p = os.path.normcase(p).rstrip("\\/") + os.sep
+        if p not in out:
+            out.append(p)
+    return tuple(out)
+
+
+def _inside(path: str, folder: Path, prefixes: tuple[str, ...] | None = None) -> bool:
+    """Whether ``path`` is inside ``folder``, by its text or by the real paths of both."""
+    prefixes = prefixes or _prefixes(folder)
+    return os.path.normcase(os.path.abspath(path)).startswith(prefixes) or \
+        os.path.normcase(_real(path)).startswith(prefixes)
 
 
 def _windows_processes() -> list[tuple[int, str]]:
@@ -151,7 +171,8 @@ def processes_in(folder: Path) -> list[tuple[int, str]]:
         raise
     except (OSError, AttributeError) as exc:
         raise ProcessListError(str(exc)) from None
-    return [(pid, path) for pid, path in found if path and _inside(path, folder)]
+    prefixes = _prefixes(folder)
+    return [(pid, path) for pid, path in found if path and _inside(path, folder, prefixes)]
 
 
 def _windows_parents() -> dict[int, int]:
