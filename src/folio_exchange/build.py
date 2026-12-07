@@ -42,9 +42,11 @@ class BuildReport:
     unfilled: Counter = field(default_factory=Counter)
     marc_001_corrected: int = 0
     marc_999_corrected: int = 0
-    marc_items_truncated: int = 0
-    marc_oversize_skipped: int = 0
-    marc_long_fields_truncated: int = 0
+    marc_items_truncated: int = 0       # bibs written with some embedded items left out (too many, or too big)
+    marc_oversize_skipped: int = 0      # bibs left out of the MARC file: over 99,999 bytes even with no items
+    marc_long_fields_truncated: int = 0  # fields cut to 9,999 bytes
+    # Up to five instance HRIDs for each of the three: {"truncated", "oversize", "long_fields": [...]}
+    marc_size_examples: dict[str, list[str]] = field(default_factory=dict)
     bibs_marc_missing: int = 0          # MARC-source instances with no SRS record: sent as brief records
     bibs_marc_missing_consortium: int = 0
     marc_unreadable: int = 0            # SRS records that could not be read or written: sent as brief records
@@ -306,6 +308,7 @@ def build(cache: Cache, feed: Feed, run_dir: Path, *, limit_bibs: int | None = N
         rep.marc_items_truncated = marc_builder.truncated
         rep.marc_oversize_skipped = marc_builder.oversize
         rep.marc_long_fields_truncated = marc_builder.long_fields
+        rep.marc_size_examples = {k: list(v) for k, v in marc_builder.examples.items() if v}
     log.info(
         "Built %d bib records (%d from SRS, %d generated) and %d item rows",
         rep.bibs_written, rep.bibs_from_srs, rep.bibs_generated, rep.items_written,

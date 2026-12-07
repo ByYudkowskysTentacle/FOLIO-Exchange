@@ -53,3 +53,54 @@ def test_a_released_run_is_recorded_when_its_report_cant_be_written(site, monkey
     assert main(["-s", str(site), "release", "chq", "--yes"]) == 0
     row = last_row(site)
     assert row["status"] == "success" and row["delivered"]             # no longer held: it was sent
+
+
+# ------------------------------------------------------- 13: bibs left out of the MARC file or cut for size
+def latest_report(site, kind="") -> dict:
+    import json
+
+    runs = sorted(p for p in (site / "out" / "chq").iterdir() if p.name.startswith(kind) and p.name[:1] != ".")
+    return json.loads((runs[-1] / "run-report.json").read_text(encoding="utf-8"))
+
+
+def test_bibs_left_out_or_cut_for_size_are_warned_about(site, monkeypatch):
+    from folio_exchange import marc
+
+    monkeypatch.setattr(marc, "MAX_RECORD_BYTES", 10)        # no record fits: every bib is left out
+    monkeypatch.setattr(marc, "MAX_FIELD_BYTES", 30)         # and the longer fields are cut
+    assert main(["-s", str(site), "run", "chq", "--no-deliver"]) == 0
+    report = latest_report(site, "2")
+    assert report["build"]["bibs_written"] == 0 and report["build"]["items_written"] > 0
+    warnings = report["warnings"]
+    left_out = next(w for w in warnings if "left out of the MARC file" in w)
+    assert left_out.startswith(f"{report['build']['marc_oversize_skipped']:,} bibs were too big")
+    assert "in00000000001" in left_out and "Their items are still in the other files." in left_out
+    assert any("longer than 9,999 bytes and were cut short" in w for w in warnings)
+    with History(site / "data" / "history.sqlite") as h:      # what the page and the app read
+        assert h.last_run("chq")["report"]["warnings"] == warnings
+
+    assert main(["-s", str(site), "preview", "chq", "-n", "2"]) == 0
+    assert any("left out of the MARC file" in w for w in latest_report(site, "preview-")["warnings"])
+
+
+def test_bibs_with_items_left_out_of_their_marc_record_are_warned_about():
+    from pymarc import Field, Indicators, Record, Subfield
+
+    from folio_exchange.build import BuildReport
+    from folio_exchange.marc import MarcBuilder
+    from folio_exchange.runner import marc_warnings
+
+    rec = Record(leader="00000nam a2200000 a 4500")
+    rec.add_field(Field(tag="245", indicators=Indicators("0", "0"), subfields=[Subfield("a", "T")]))
+    mb = MarcBuilder({"embed_items": True, "item_field": {"tag": "949", "max_per_record": 2,
+                                                          "subfields": {"a": "barcode"}}}, lambda n, v: v)
+    assert mb.finalize(rec, {"hrid": "in7", "id": "u7"}, [{"barcode": f"B{i}"} for i in range(3)]) is not None
+    rep = BuildReport(outputs={"bibs": ["b.mrc"], "items": ["i.csv"]}, marc_items_truncated=mb.truncated,
+                      marc_size_examples=getattr(mb, "examples", {}))
+
+    class Site:
+        folio: dict = {}
+
+    assert marc_warnings(Site(), rep) == [
+        "1 bibs had more items than fit in one MARC record, so some items were left out of it (for example in7). "
+        "Every item is still in the other files."]

@@ -592,6 +592,26 @@ def marc_warnings(site: Site, rep: BuildReport) -> list[str]:
     if rep.marc_unreadable:
         out.append(f"{rep.marc_unreadable:,} MARC records could not be read or written and were sent as brief records "
                    f"(for example {examples}); see the log.")
+    return out + marc_size_warnings(rep)
+
+
+def marc_size_warnings(rep: BuildReport) -> list[str]:
+    """Plain warnings when MARC records were too big: bibs left out of the MARC file, bibs that carry only some of
+    their items, and fields cut short. Previews show these too."""
+    ex = rep.marc_size_examples or {}
+    others = len(rep.outputs) > 1          # the delimited files still have every item
+    out = []
+    if rep.marc_oversize_skipped:
+        out.append(f"{rep.marc_oversize_skipped:,} bibs were too big for a MARC record (over 99,999 bytes) and were "
+                   f"left out of the MARC file (for example {', '.join(ex.get('oversize', []))})."
+                   + (" Their items are still in the other files." if others else ""))
+    if rep.marc_items_truncated:
+        out.append(f"{rep.marc_items_truncated:,} bibs had more items than fit in one MARC record, so some items were "
+                   f"left out of it (for example {', '.join(ex.get('truncated', []))})."
+                   + (" Every item is still in the other files." if others else ""))
+    if rep.marc_long_fields_truncated:
+        out.append(f"{rep.marc_long_fields_truncated:,} MARC fields were longer than 9,999 bytes and were cut short "
+                   f"(for example in {', '.join(ex.get('long_fields', []))}).")
     return out
 
 
@@ -1076,7 +1096,7 @@ def preview(site: Site, feed: Feed, instances: int = 10) -> RunResult:
         samples = checks.sample_files(feed)
         if samples:
             report["conformance"] = checks.conformance(feed, run_dir, samples, rep.outputs)
-        warnings = legacy_warnings(rep, feed.legacy)
+        warnings = marc_size_warnings(rep) + legacy_warnings(rep, feed.legacy)
         try:
             checks.required_fields(feed, rep, preview=True)
         except SafetyCheckFailed as exc:
