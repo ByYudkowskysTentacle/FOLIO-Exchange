@@ -609,7 +609,12 @@ def save_delivery(site: Site, library: RecipeLibrary, name: str, form: dict, *, 
                               "check the server name and port.") from None
         offered = offered_keys(keys)
         vendor_value = str(form.get("vendor_fingerprint") or "").strip()
-        same_server = old_d.get("host") == host and int(old_d.get("port") or 22) == port
+        # Server names are compared without regard to case. A saved name that differs only in case is kept as
+        # saved: the stored password is found under it and its runs' destination is unchanged.
+        old_host = str(old_d.get("host") or "").strip()
+        same_server = old_host.lower() == host and int(old_d.get("port") or 22) == port
+        if old_host.lower() == host:
+            host = old_host
         old_pin = str(old_d.get("host_key_fingerprint") or "").strip() if same_server else ""
         pinned = next((k for k in offered if old_pin and k["sha256"] == old_pin), None)
         if vendor_value:
