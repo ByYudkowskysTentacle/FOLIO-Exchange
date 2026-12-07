@@ -211,7 +211,7 @@ class FolioClient:
         self._expires: datetime | None = None
         self._reached = False                      # has FOLIO ever answered this client?
         self.clock_offset: timedelta | None = None  # FOLIO's clock minus this computer's
-        self._refused: LoginFailed | None = None
+        self._refused: FolioError | None = None    # a refused login, or a login answered by something not FOLIO
 
     # ------------------------------------------------------------------ auth
     def login(self) -> None:
@@ -220,32 +220,15 @@ class FolioClient:
         if self._refused:
             raise self._refused
         guard("POST", "/authn/login-with-expiry")
-        url = f"{self.base_url}/authn/login-with-expiry"
         body = {"username": self.username, "password": self._password}
-        try:
-            resp = self.session.post(url, json=body, timeout=self.timeout, allow_redirects=False)
-        except requests.ConnectionError as exc:
-            if _untrusted(exc):
-                raise FolioUnreachable(f"Cannot connect to FOLIO at {self.base_url}: {UNTRUSTED}") from None
-            if self._reached:
-                raise _TransientLoginError(type(exc).__name__) from None
-            raise FolioUnreachable(
-                f"Cannot reach FOLIO at {self.base_url} ({_reason(exc)}). Check folio.base_url in site.yaml and "
-                "the network or VPN, then run `folio-exchange check`."
-            ) from None
-        except requests.Timeout:
-            raise _TransientLoginError("login timed out") from None
-        self._reached = True
-        self._note_clock(resp)
-        _no_redirect(resp)
+        resp = self._post_login("/authn/login-with-expiry", body)
         if resp.status_code in RETRY_STATUSES:
             raise _TransientLoginError(f"login returned HTTP {resp.status_code}")
         first = resp.status_code
         if first == 404:
             # Very old FOLIO releases (pre-Poppy) only have the legacy endpoint.
-            resp = self.session.post(f"{self.base_url}/authn/login", json=body, timeout=self.timeout,
-                                     allow_redirects=False)
-            _no_redirect(resp)
+            guard("POST", "/authn/login")
+            resp = self._post_login("/authn/login", body)
             if resp.status_code in RETRY_STATUSES:
                 raise _TransientLoginError(f"login returned HTTP 404, then HTTP {resp.status_code}")
             if resp.ok:
@@ -253,7 +236,7 @@ class FolioClient:
                 self._expires = self.server_now() + timedelta(days=1)
         elif resp.ok:
             self._token = self.session.cookies.get("folioAccessToken") or resp.headers.get("x-okapi-token")
-            exp = (resp.json() or {}).get("accessTokenExpiration")
+            exp = self._login_answer(resp).get("accessTokenExpiration")
             self._expires = _parse_dt(exp) or self.server_now() + timedelta(minutes=10)
         if not resp.ok and resp.status_code not in JUDGED:
             # No password was judged (the login module is missing or restarting, say during an upgrade): not a
@@ -274,6 +257,45 @@ class FolioClient:
             raise self._refused
         self.session.headers["x-okapi-token"] = self._token
         log.debug("Logged in; token expires %s", self._expires)
+
+    def _post_login(self, path: str, body: dict) -> Any:
+        """Post the login to ``path`` (already passed by ``guard``). A connection error is worded, never raised raw:
+        an untrusted certificate or a FOLIO never reached is ``FolioUnreachable``, else it's transient."""
+        try:
+            resp = self.session.post(f"{self.base_url}{path}", json=body, timeout=self.timeout,
+                                     allow_redirects=False)
+        except requests.ConnectionError as exc:
+            if _untrusted(exc):
+                raise FolioUnreachable(f"Cannot connect to FOLIO at {self.base_url}: {UNTRUSTED}") from None
+            if self._reached:
+                raise _TransientLoginError(type(exc).__name__) from None
+            raise FolioUnreachable(
+                f"Cannot reach FOLIO at {self.base_url} ({_reason(exc)}). Check folio.base_url in site.yaml and "
+                "the network or VPN, then run `folio-exchange check`."
+            ) from None
+        except requests.Timeout:
+            raise _TransientLoginError("login timed out") from None
+        except requests.RequestException as exc:
+            raise FolioUnreachable(f"Cannot connect to FOLIO at {self.base_url} ({type(exc).__name__}).") from None
+        self._reached = True
+        self._note_clock(resp)
+        _no_redirect(resp)
+        return resp
+
+    def _login_answer(self, resp) -> dict:
+        """The JSON FOLIO sends with an accepted login. Something else (a web filter's or proxy's page) means FOLIO
+        didn't answer: that stops this client for good, so the password is never posted to it again."""
+        try:
+            answer = resp.json() if resp.content else {}
+        except ValueError:
+            answer = None
+        if answer is None or not isinstance(answer, dict):
+            self._refused = FolioUnreachable(
+                f"Something other than FOLIO answered the login at {self.base_url} (HTTP {resp.status_code}, not "
+                "FOLIO's reply). A web filter or proxy may be in the way. Check folio.base_url in site.yaml and ask "
+                "your network team. The password wasn't sent again.", status=resp.status_code)
+            raise self._refused
+        return answer
 
     def connect(self) -> None:
         """Log in now, retrying a busy gateway the way request() does. For check, init and the page, which

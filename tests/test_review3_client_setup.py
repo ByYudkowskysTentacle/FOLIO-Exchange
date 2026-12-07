@@ -85,3 +85,50 @@ def test_an_expired_token_is_still_renewed_by_folios_clock(monkeypatch):
     c._expires = c.server_now() + timedelta(seconds=30)        # within the minute's margin
     c.get("/instance-storage/instances")
     assert session.posts == ["login-with-expiry", "login-with-expiry"]
+
+
+# ------------------------------------------------------------ 20: the legacy login and an answer that isn't FOLIO's
+@pytest.fixture
+def no_sleep(monkeypatch):
+    monkeypatch.setattr(client_mod.time, "sleep", lambda s: None)
+
+
+@pytest.mark.parametrize("error", [requests.ConnectionError("Connection aborted"), requests.Timeout("read timed out")])
+def test_a_failure_of_the_legacy_login_is_worded_never_a_traceback(no_sleep, error):
+    """Regression (review 3, finding 20): the legacy /authn/login POST, tried after a 404, was outside the ``try``
+    that words connection errors, so ``connect()`` raised the raw ``requests`` error."""
+    session = FakeSession(login=[Resp(404, {}), error] * 10)
+    c = fake_client(session)
+    with pytest.raises(client_mod.FolioError) as caught:
+        c.connect()
+    assert not isinstance(caught.value, requests.RequestException)
+    assert "did not answer the login properly" in str(caught.value)
+
+
+def test_a_login_before_folio_answered_anything_is_unreachable(no_sleep):
+    session = FakeSession(login=[requests.ConnectionError("getaddrinfo failed")])
+    with pytest.raises(client_mod.FolioUnreachable, match="the name was not found"):
+        fake_client(session).connect()
+
+
+@pytest.mark.parametrize("how", ["connect", "get"])
+def test_a_login_answered_by_a_web_filter_is_never_posted_again(no_sleep, how):
+    """Regression (review 3, finding 20): an OK login whose body isn't JSON (a web filter's block page) was taken
+    as transient by ``request()``, so the password was posted six times."""
+    block = Resp(200, None, text="<html>This site is blocked</html>")
+    session = FakeSession(login=[block] * 10)
+    c = fake_client(session)
+    for _ in range(2):
+        with pytest.raises(client_mod.FolioUnreachable) as caught:
+            c.connect() if how == "connect" else c.get("/instance-storage/instances")
+    assert session.posts == ["login-with-expiry"]
+    assert session.gets == 0
+    assert "web filter" in str(caught.value) and "pw" not in str(caught.value).split()
+
+
+def test_an_accepted_login_with_an_empty_body_still_works():
+    session = FakeSession(login=[Resp(201, None, text="")])
+    session.cookies["folioAccessToken"] = "tok"
+    c = fake_client(session)
+    c.connect()
+    assert c.session.headers["x-okapi-token"] == "tok"
