@@ -26,6 +26,7 @@ from .errors import ConfigError, FxError
 from .history import History
 from .recipe import RecipeLibrary, load_feed
 from .setupops import FEED_HEADER, SITE_HEADER, STATUSES, note_type_list
+from .setupops import _drop_our_key
 from .setupops import date_format_problem as _date_format_problem
 from .setupops import feed_name_problem as _feed_name_problem
 from .setupops import own_comments as _own_comments
@@ -204,17 +205,41 @@ def _audit(root: Path, feed: str | None, action: str, detail: dict) -> None:
         runner.audit_settings(site, hist, {detail["file"]} if detail.get("file") else set())
 
 
-def _paused_by_person(root: Path, name: str) -> bool:
-    """True when the feed's last pause or resume was a person's `feeds pause` (not init's own first save)."""
+INIT_PAUSED = "init paused:{}"     # history meta: the last audit id when init itself left the feed paused
+
+
+def _paused_by_init(root: Path, name: str) -> bool:
+    """True when init itself left the feed paused (a new feed, or one whose delivery wasn't ready) and nobody has
+    paused, resumed or edited ``enabled`` since. False for a feed a person paused, with `feeds pause`, the page,
+    the app or a hand edit of the file: init must then ask before resuming it."""
     try:
         site = load_site(root)
     except FxError:
         return False
     with History(site.history_path) as hist:
-        for entry in hist.audit_log(200, name):
-            if entry["action"] in ("feed paused", "feed resumed"):
-                return entry["action"] == "feed paused"
-    return False
+        mark = hist.get_meta(INIT_PAUSED.format(name))
+        if not mark:
+            return False
+        for entry in hist.audit_log(500, name):
+            if entry["id"] <= int(mark):
+                return True
+            detail = entry.get("detail") if isinstance(entry.get("detail"), dict) else {}
+            if entry["action"] in ("feed paused", "feed resumed") or (
+                    entry["action"] == "settings changed" and "enabled" in (detail.get("changes") or {})):
+                return False
+    return True
+
+
+def _note_pause(root: Path, name: str, by_init: bool) -> None:
+    """After init saved the feed: remember whether init itself left it paused (``by_init``), as the newest audit
+    entry then, so a later pause or hand edit is told from it."""
+    try:
+        site = load_site(root)
+    except FxError:
+        return
+    with History(site.history_path) as hist:
+        last = hist.db.execute("SELECT MAX(id) FROM audit").fetchone()[0]
+        hist.set_meta(INIT_PAUSED.format(name), str(last or 0) if by_init else None)
 
 
 def _env_name(answer: str) -> str | None:
@@ -373,6 +398,10 @@ def _run_wizard(root: Path, p: Prompter, *, library: RecipeLibrary | None,
     raw = _load_existing(feed_path, f"feeds/{name}.yaml")
     feed_writer = _Writer(feed_path, FEED_HEADER, p)
     was_enabled = raw.get("enabled", True) if existing else None
+    # A feed a person paused (feeds pause, the page, the app, or enabled: false by hand) stays paused unless they
+    # say otherwise; one init itself left paused is resumed once its setup is done. Asked before init saves.
+    paused_by_person = bool(existing and was_enabled is False and not _paused_by_init(root, name))
+    pause = {"by_init": not paused_by_person}      # whether a pause saved from here on is init's own
     if existing:
         p.say(f"Found {feed_path.name}; its settings are offered as defaults.")
     raw["uses"] = raw.get("uses") if str(raw.get("uses", "")).split("@")[0] == recipe.id else uses
@@ -388,6 +417,7 @@ def _run_wizard(root: Path, p: Prompter, *, library: RecipeLibrary | None,
     def save_feed(note: str) -> None:
         feed_writer.write(raw)
         _audit(root, name, note, {"file": str(feed_path.relative_to(root))})
+        _note_pause(root, name, raw.get("enabled") is False and pause["by_init"])
 
     if not existing:
         save_feed("feed written by init (paused)")
@@ -472,6 +502,9 @@ def _run_wizard(root: Path, p: Prompter, *, library: RecipeLibrary | None,
         ("none", "not yet: build the files and leave them in the run folder"),
     ], d.get("transport") if d.get("transport") in ("sftp", "local") else "sftp")
     d["transport"] = transport
+    old_key = d.get("private_key")         # a key file the page or the app saved for the vendor login
+    if transport == "none":
+        d.pop("private_key", None)         # as the settings form does: no SFTP login, no key (removed below)
     keep_paused = False
     if transport == "local":
         def folder_ok(answer: str) -> str | None:
@@ -602,13 +635,16 @@ def _run_wizard(root: Path, p: Prompter, *, library: RecipeLibrary | None,
     p.say(f"  It will run {schedule.describe(schedule.parse(raw['schedule']))}.")
     if keep_paused:
         raw["enabled"] = False
-    elif existing and was_enabled is False and _paused_by_person(root, name):
-        raw["enabled"] = p.confirm("This feed was paused with `feeds pause`. Resume it now?", False)
+    elif paused_by_person:
+        raw["enabled"] = p.confirm("This feed was paused (with `feeds pause`, the page, the app or by hand). "
+                                   "Resume it now?", False)
         if not raw["enabled"]:
             p.say(f"  It stays paused; `folio-exchange feeds resume {name}` resumes it.")
     else:
         raw["enabled"] = True
     save_feed("feed delivery and schedule set by init")
+    if old_key and not d.get("private_key"):
+        _drop_our_key(site, name, old_key)     # the feed no longer names it: remove it, as the form does
     try:
         load_feed(feed_path, library, site.root)
     except ConfigError as exc:

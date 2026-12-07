@@ -251,3 +251,96 @@ console.log(JSON.stringify([runStatus("success", true), runStatus("success", fal
     assert 'badge(runStatus(run.status, run.not_sent)), " ", runLabel(run)' in js   # its summary, in words too
     assert "Open the run of ${when(r.started)}: ${runLabel(r)}" in js              # what a screen reader hears
     assert not re.search(r"badge\((f\.last_status|last\.status|r\.status|run\.status)", js)
+
+
+# ------------------------------------------------------------------ 24: running init again
+def _feed(root):
+    import yaml
+
+    return yaml.safe_load((root / "feeds" / "chq.yaml").read_text(encoding="utf-8"))
+
+
+def _set_enabled_by_hand(root, on: bool) -> None:
+    path = root / "feeds" / "chq.yaml"
+    text = path.read_text(encoding="utf-8")
+    path.write_text(re.sub(r"(?m)^enabled: .*$", f"enabled: {'true' if on else 'false'}", text), encoding="utf-8")
+
+
+@pytest.mark.parametrize("resume", [False, True])
+def test_init_asks_before_resuming_a_feed_paused_by_hand(tmp_path, folio, monkeypatch, resume):
+    """Regression: running init again set a feed paused by editing its file back to enabled without asking (only
+    `feeds pause` was recognized)."""
+    from sitekit import FOLIO_TEST_PASSWORD
+    from test_fix_now import new_site_answers, rerun_answers
+
+    from folio_exchange.wizard import ScriptedPrompter, run_wizard
+
+    monkeypatch.setenv("FOLIO_PASSWORD", FOLIO_TEST_PASSWORD)
+    root = tmp_path / "site"
+    assert run_wizard(root, ScriptedPrompter(new_site_answers(folio.url))) == 0
+    assert _feed(root)["enabled"] is True
+    _set_enabled_by_hand(root, False)
+    p = ScriptedPrompter(rerun_answers(resume=resume))
+    assert run_wizard(root, p) == 0, "\n".join(p.transcript)
+    assert _feed(root)["enabled"] is resume
+    assert any("This feed was paused" in line and "Resume it now?" in line for line in p.transcript)
+
+
+def test_init_asks_when_a_feed_init_paused_was_resumed_and_paused_again_by_hand(tmp_path, folio, monkeypatch):
+    from sitekit import FOLIO_TEST_PASSWORD
+    from test_fix_now import new_site_answers, rerun_answers
+
+    from folio_exchange import delivery
+    from folio_exchange.cli import main
+    from folio_exchange.wizard import ScriptedPrompter, run_wizard
+
+    monkeypatch.setenv("FOLIO_PASSWORD", FOLIO_TEST_PASSWORD)
+
+    def unreachable(d):
+        raise OSError("the share is offline")
+
+    monkeypatch.setattr(delivery, "check_delivery", unreachable)        # init keeps the feed paused itself
+    root = tmp_path / "site"
+    assert run_wizard(root, ScriptedPrompter(new_site_answers(folio.url))) == 0
+    assert _feed(root)["enabled"] is False
+    monkeypatch.setattr(delivery, "check_delivery", lambda d: [])
+    assert main(["-s", str(root), "feeds", "resume", "chq"]) == 0
+    _set_enabled_by_hand(root, False)
+    p = ScriptedPrompter(rerun_answers(resume=False))
+    assert run_wizard(root, p) == 0, "\n".join(p.transcript)
+    assert _feed(root)["enabled"] is False
+
+
+def _with_saved_key(root):
+    """The feed as the page leaves it after "Use a private key": SFTP with keys/chq.key."""
+    from sitekit import write_yaml
+
+    raw = _feed(root)
+    raw["delivery"] = {"transport": "sftp", "host": "h.example", "port": 22, "username": "u", "remote_dir": ".",
+                       "host_key_fingerprint": "SHA256:" + "k" * 43, "secret": "keyring",
+                       "private_key": "keys/chq.key"}
+    write_yaml(root / "feeds" / "chq.yaml", raw)
+    key = root / "keys" / "chq.key"
+    key.parent.mkdir(exist_ok=True)
+    key.write_text("not a real key\n", encoding="utf-8")
+    return key
+
+
+@pytest.mark.parametrize("transport", [("local", "drop"), ("none",)])
+def test_init_removes_the_saved_key_when_the_feed_stops_using_it(tmp_path, folio, monkeypatch, transport):
+    """Regression: the settings form removes keys/<feed>.key when the delivery changes to a folder or to none,
+    and init left it on disk."""
+    from sitekit import FOLIO_TEST_PASSWORD
+    from test_fix_now import new_site_answers, rerun_answers
+
+    from folio_exchange.wizard import ScriptedPrompter, run_wizard
+
+    monkeypatch.setenv("FOLIO_PASSWORD", FOLIO_TEST_PASSWORD)
+    root = tmp_path / "site"
+    assert run_wizard(root, ScriptedPrompter(new_site_answers(folio.url))) == 0
+    key = _with_saved_key(root)
+    p = ScriptedPrompter(rerun_answers(transport=transport))
+    assert run_wizard(root, p) == 0, "\n".join(p.transcript)
+    d = _feed(root)["delivery"]
+    assert d["transport"] == transport[0] and "private_key" not in d
+    assert not key.exists()
