@@ -19,7 +19,7 @@ from pathlib import Path
 from . import credentials, delivery, feedops, notify, reads, runner, schedule, siteops, updating, version_text
 from .client import probe
 from .config import BUNDLED_RECIPES, SITE_FILE, Site, find_site, load_site, password_note, read_yaml, rewrite_key
-from .errors import ConfigError, FxError, LockBusy, RecipeError, damaged_database
+from .errors import ConfigError, FxError, LockBusy, RecipeError, SafetyCheckFailed, damaged_database
 from .fields import FIELDS
 from .history import History, not_sent
 from .logsetup import setup_logging
@@ -1242,7 +1242,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     except FxError as exc:
         log.error("%s", exc)
-        return 2 if exc.__class__.__name__ in ("SafetyCheckFailed", "HeldForRelease") else 1
+        return 2 if isinstance(exc, SafetyCheckFailed) else 1
     except OSError as exc:
         log.error("%s: %s", type(exc).__name__, exc)
         return 1

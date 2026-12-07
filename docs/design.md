@@ -301,7 +301,7 @@ Flat, small modules under `src/folio_exchange/`, as in folio-chq-extract. Copied
 
 | Module | Owns |
 | --- | --- |
-| `errors.py` | `FxError` and subclasses: `ConfigError`, `RecipeError`, `PatronDataRefused`, `SafetyCheckFailed`, `HeldForRelease`, `DeliveryError` (carries `sent`), `LockBusy`, `DeliveryLoginRefused` (the vendor's SFTP server refused the login; not retried in the slot), `NewerData` (a database a newer version wrote) and its `NewerCache`, `HistoryDamaged`; `damaged_database(exc)` (SQLite says the file is malformed or not a database, and nothing else: a full disk or a lock isn't damage). |
+| `errors.py` | `FxError` and subclasses: `ConfigError`, `RecipeError`, `PatronDataRefused`, `SafetyCheckFailed` (exit code 2), `DeliveryError` (carries `sent`), `LockBusy`, `DeliveryLoginRefused` (the vendor's SFTP server refused the login; not retried in the slot), `NewerData` (a database a newer version wrote) and its `NewerCache`, `HistoryDamaged`; `damaged_database(exc)` (SQLite says the file is malformed or not a database, and nothing else: a full disk or a lock isn't damage). |
 | `dates.py` | folio-chq-extract's date helpers, plus strict reading of legacy date notes (`legacy`, `legacy_format_problem`); a time-zone conversion out of range gives no date instead of an error. |
 | `credentials.py` | Secret references, keyring access, `secret set`. |
 | `config.py` | `site.yaml`: load, defaults, `${ENV}`, validation, secret-key rejection, YAML loader, write. |

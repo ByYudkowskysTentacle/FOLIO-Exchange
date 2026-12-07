@@ -460,3 +460,25 @@ def test_rewrite_key_keeps_the_comment_on_the_line(tmp_path, before, after):
     if before.startswith("enabled_too"):
         expected = "# the feed\nuses: chq-academic@^1.0\nenabled_too: true\nschedule: weekly\nenabled: false\n"
     assert path.read_text(encoding="utf-8") == expected
+
+
+# ------------------------------------------------------------------ 25: dead code
+def test_code_nothing_used_is_gone():
+    """errors.HeldForRelease was never raised (held runs end with a status, not an exception), though cli.main
+    still mapped it to exit code 2; ui.App._ready was never called."""
+    from folio_exchange import errors, ui
+
+    assert not hasattr(errors, "HeldForRelease") and not hasattr(ui.App, "_ready")
+
+
+def test_a_failed_safety_check_still_exits_2(site, monkeypatch):
+    from folio_exchange import cli
+    from folio_exchange.errors import FxError, SafetyCheckFailed
+
+    for exc, code in ((SafetyCheckFailed("The item count fell below 90% of the last delivery."), 2),
+                      (FxError("Something else."), 1)):
+        def raising(args, exc=exc):
+            raise exc
+
+        monkeypatch.setitem(cli.HANDLERS, "check", raising)
+        assert cli.main(["-s", str(site), "check"]) == code

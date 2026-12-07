@@ -22,10 +22,6 @@ class SafetyCheckFailed(FxError):
     """A check blocked delivery. Files were built but not sent (exit code 2, status "blocked")."""
 
 
-class HeldForRelease(FxError):
-    """A feed's first delivery waits until a person releases it (exit code 2, status "held")."""
-
-
 class DeliveryError(FxError):
     """A delivery stopped part way. ``sent`` lists what the vendor already has."""
 
