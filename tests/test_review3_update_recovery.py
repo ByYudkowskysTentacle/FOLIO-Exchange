@@ -8,12 +8,15 @@ GitHub, a throwaway key, a temporary install folder. Nothing real is installed o
 from __future__ import annotations
 
 import os
+import subprocess
 from pathlib import Path
 
+import pytest
 from test_selfupdate import (  # noqa: F401
     CALM,
     NEW,
     OLD,
+    Builder,
     FakeGitHub,
     Runner,
     a_site,
@@ -26,6 +29,7 @@ from test_selfupdate import (  # noqa: F401
 )
 
 from folio_exchange import selfupdate, swaphelper
+from folio_exchange.errors import FxError
 
 
 def updates_dir(install) -> Path:
@@ -99,3 +103,87 @@ def test_older_site_copies_go_once_the_new_ones_are_made(install, key, a_site):
     assert result["ok"], result["reason"]
     assert not (updates / "from-0.1.0").exists()
     assert any((updates / f"from-{OLD}").iterdir())
+
+
+# ------------------------------------------------------------------ 22c: errors that escaped prepare and start_swap
+def test_a_build_step_that_takes_too_long_stops_with_a_sentence(tmp_path):
+    def run(argv, **kw):
+        raise subprocess.TimeoutExpired(argv, kw["timeout"])
+
+    with pytest.raises(selfupdate.Stopped) as stopped:
+        selfupdate.build_environment(Path("python"), tmp_path / "x.zip", tmp_path / "program.new", tmp_path,
+                                     desktop=False, run=run)
+    assert stopped.value.stage == "build"
+    assert stopped.value.reason == "Making the new program folder took more than 30 minutes, so it was stopped."
+
+
+def test_a_timeout_in_the_build_still_cleans_up(install, key):
+    """Regression: subprocess.TimeoutExpired escaped prepare, so program.new was left and no sentence was given."""
+    def builder(base_python, archive, target, work, *, desktop):
+        fake_env(target, NEW)
+        raise subprocess.TimeoutExpired(["pip"], 1800)
+
+    result = run_prepare(install, key, FakeGitHub(release(key[0])), builder=builder)
+    assert result["ok"] is False and result["stage"] == "build"
+    assert result["reason"].startswith("The update stopped (") and result["reason"].endswith("Nothing was changed.")
+    assert result["done"][-1] == f"FOLIO-Exchange {OLD} is still installed."
+    assert not (Path(install["root"]) / "program.new").exists()
+
+
+def test_an_updates_folder_that_cannot_be_protected_stops_with_a_sentence(install, key):
+    """Regression: setupops._owner_only's FxError escaped prepare as a traceback."""
+    def protect(path, *, folder=False):
+        raise FxError("Could not limit who can read updates (Access is denied).")
+
+    result = selfupdate.prepare(f"v{NEW}", key=key[1], install=install, current=OLD,
+                                http=FakeGitHub(release(key[0])), builder=Builder(), run=Runner(), sites=(),
+                                now=CALM, processes=lambda f: [], updates_dir=updates_dir(install), protect=protect)
+    assert result["ok"] is False
+    assert result["reason"] == ("The update stopped (Could not limit who can read updates (Access is denied)). "
+                                "Nothing was changed.")
+
+
+def test_a_plan_that_cannot_be_read_does_not_start_the_swap(tmp_path):
+    plan = tmp_path / "plan.json"
+    plan.write_text("{not json", encoding="utf-8")
+    result = selfupdate.start_swap(plan, now=CALM, launch=pytest.fail)
+    assert result["ok"] is False and result["stage"] == "swap" and result["program"] == "old"
+    assert result["reason"].startswith("The update couldn't start (")
+    assert result["reason"].endswith("Nothing was changed.")
+    result = selfupdate.start_swap(tmp_path / "gone.json", now=CALM, launch=pytest.fail)
+    assert result["ok"] is False and result["reason"].endswith("Nothing was changed.")
+
+
+def test_a_launch_refused_for_other_reasons_removes_the_marker_too(install, ready):
+    """Popen raises ValueError for arguments it refuses; only OSError was caught, so the marker stayed and every
+    run skipped for an hour."""
+    def launch(*a, **k):
+        raise ValueError("embedded null byte")
+
+    result = selfupdate.start_swap(ready, now=CALM, launch=launch)
+    assert result == {"ok": False, "stage": "swap", "program": "old", "done": [], "left": [],
+                      "reason": "The update couldn't start (embedded null byte). Nothing was changed."}
+    root = Path(install["root"])
+    assert not (root / "updating.json").exists()
+    assert (root / "program" / "VERSION").read_text(encoding="utf-8") == OLD
+
+
+def test_a_start_swap_that_raises_still_starts_the_closed_windows_again(tmp_path):
+    """Regression: installing.install called start_swap with no try, so the windows and the tray it had closed
+    stayed closed, and the person got a traceback."""
+    from test_installing import Engine, Sockets, argv, run
+
+    from folio_exchange.desktop import places, startup
+
+    class Raising(Engine):
+        def start_swap(self, plan, restart=()):
+            raise FxError("The update's plan is from another version of FOLIO-Exchange.")
+
+    other = tmp_path / "other"
+    launched = []
+    res = run(tmp_path / "own", Raising(sites=[other]), Sockets({places.instance_name(other): 1}),
+              launched=launched)
+    assert res["ok"] is False and res["stage"] == "swap"
+    assert res["reason"] == ("Something went wrong, so the update didn't start. Nothing was changed. The details "
+                             "are in the log.")
+    assert launched == [argv(startup.app_command(other))]

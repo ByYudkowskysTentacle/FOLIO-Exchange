@@ -78,7 +78,8 @@ Every step returns a dict a window can show, in the style of `siteops.rename_sit
 
 ## Recovering from a failed update
 
-- **Before the swap** (any check, the copies, the build): the old program was never touched. `program.new` and any unchecked download are deleted.
+- **Before the swap** (any check, the copies, the build): the old program was never touched. `program.new` and any unchecked download are deleted. A build step that takes more than 30 minutes stops the update the same way, as does an updates folder that can't be made owner-only.
+- **The swap can't start** (a plan that can't be read, a file that can't be written, a helper that won't launch): `start_swap` says so and removes the marker again, and the app starts the windows and the tray it closed again.
 - **The first rename fails** (a program holds a file open in the folder, or has its current folder there): nothing changed.
 - **A program is caught running from `program.outgoing`** after the first rename: the folder is renamed back, and nothing changed.
 - **A rename fails for a moment** (an antivirus scan holding a file): each rename, the rollback's too, is tried again up to five times, a second apart.
