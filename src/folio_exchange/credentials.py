@@ -24,6 +24,10 @@ SFTP_SERVICE = "folio-exchange/sftp"
 SMTP_SERVICE = "folio-exchange/smtp"
 WEBHOOK_SERVICE = "folio-exchange/webhook"
 HEARTBEAT_SERVICE = "folio-exchange/heartbeat"
+# The setting that holds each service's secret reference, for messages that must name it without its value.
+SETTING = {FOLIO_SERVICE: "folio.secret", FOLIO_WRITE_SERVICE: "writes.secret", SFTP_SERVICE: "delivery.secret",
+           SMTP_SERVICE: "alerts.email.secret", WEBHOOK_SERVICE: "alerts.webhook",
+           HEARTBEAT_SERVICE: "alerts.heartbeat"}
 
 # Keys that must never appear in a site, feed or recipe file, whatever their value.
 SECRET_KEYS = frozenset({"password", "passphrase", "private_key_passphrase", "token", "api_key", "webhook_url",
@@ -106,7 +110,8 @@ def source(ref: str | None, service: str, account: str | None, *, env_first: str
         if _keyring() is None:
             return "NOT FOUND (the keyring package is not installed)"
         return f"NOT FOUND (nothing stored in the system keyring under {service}, {account})"
-    return f"NOT FOUND ({ref!r} is not a secret reference; use keyring or env:NAME)"
+    # Never the value itself: a password typed into the setting by mistake would be echoed to the page and the app.
+    return f"NOT FOUND ({SETTING.get(service, 'the secret setting')} isn't a secret reference; use keyring or env:NAME)"
 
 
 def store(service: str, account: str, value: str) -> None:

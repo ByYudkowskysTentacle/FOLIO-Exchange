@@ -358,7 +358,8 @@ def is_secret_ref(value: object) -> bool                      # "keyring" or "en
 def resolve(ref: str | None, service: str, account: str | None, *, env_first: str | None = None) -> str | None
     # env_first if set and non-empty; then env:NAME; then keyring (ref "keyring" or None). Backend errors -> None.
 def source(ref, service, account, *, env_first=None) -> str   # "environment (FOLIO_PASSWORD)", "system keyring
-                                                               # (service, account)" or "NOT FOUND (why)"
+                                                               # (service, account)" or "NOT FOUND (why)"; never the
+                                                               # value: a non-reference is named by its setting (SETTING)
 def keyring_available() -> bool
 def store(service: str, account: str, value: str) -> None     # FxError when no usable keyring
 def folio_account(username, tenant) -> str; def sftp_account(username, host) -> str   # "user@tenant", "user@host"

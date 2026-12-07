@@ -8,13 +8,14 @@ from unittest import mock
 import pytest
 import requests
 import test_setup
-from sitekit import FOLIO_TEST_PASSWORD
+from sitekit import FOLIO_TEST_PASSWORD, make_feed
 
 from folio_exchange import client as client_mod
-from folio_exchange import delivery, setupops
+from folio_exchange import credentials, delivery, setupops
 from folio_exchange.client import FolioClient
-from folio_exchange.config import read_yaml, write_yaml
+from folio_exchange.config import load_site, read_yaml, write_yaml
 from folio_exchange.errors import ConfigError, DeliveryError
+from folio_exchange.recipe import RecipeLibrary
 
 keyring = test_setup.keyring        # the in-memory keyring in place of Credential Manager
 
@@ -277,3 +278,27 @@ def test_a_change_of_connection_with_nothing_changed_meanwhile_is_saved(tmp_path
     setupops.connect(root, folio.url, "diku", "fx_other", FOLIO_TEST_PASSWORD)
     assert read_yaml(root / "site.yaml")["folio"]["username"] == "fx_other"
     assert keyring[("folio-exchange/folio", "fx_other@diku")] == FOLIO_TEST_PASSWORD
+
+
+# ------------------------------------------------------------ 17: a password typed where a secret reference goes
+TYPED = "Mistyped-Pa55-qx72"    # gitleaks:allow - made up; the test proves it is never echoed
+
+
+def test_a_password_typed_into_delivery_secret_is_never_echoed_by_the_feed_settings(site, keyring):
+    """Regression (review 3, finding 17): the "not a secret reference" text carried the value, so a password typed
+    by mistake into delivery.secret came back through the settings API and the app."""
+    make_feed(site, delivery={"transport": "sftp", "host": "sftp.example.org", "username": "lib",
+                              "host_key_fingerprint": "SHA256:" + "x" * 43, "secret": TYPED})
+    s = load_site(site)
+    got = setupops.feed_settings(s, RecipeLibrary(s.recipe_dirs), "chq")
+    assert TYPED not in repr(got)
+    assert "delivery.secret isn't a secret reference" in got["delivery"]["password"]
+
+
+@pytest.mark.parametrize("service, setting", [(credentials.FOLIO_SERVICE, "folio.secret"),
+                                              (credentials.SMTP_SERVICE, "alerts.email.secret"),
+                                              (credentials.WEBHOOK_SERVICE, "alerts.webhook"),
+                                              ("folio-exchange/other", "the secret setting")])
+def test_no_secret_source_carries_a_value_that_isnt_a_reference(service, setting):
+    text = credentials.source(TYPED, service, "acct")
+    assert TYPED not in text and setting in text and text.startswith("NOT FOUND")
