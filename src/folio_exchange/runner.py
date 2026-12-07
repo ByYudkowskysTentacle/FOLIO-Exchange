@@ -555,7 +555,7 @@ def run_feed(site: Site, feed: Feed, opts: RunOptions, *, hist: History,
     except Exception as exc:  # noqa: BLE001 - top level: report every failure
         status, code, error = "failed", 1, f"{type(exc).__name__}: {exc}"
         log.error("Run failed: %s", error)
-        log.debug("%s", traceback.format_exc())
+        log.warning("%s", traceback.format_exc())     # a bug: the traceback goes in the library's log
     if error:
         report["error"] = error
     report["status"] = status
@@ -1125,7 +1125,7 @@ def preview(site: Site, feed: Feed, instances: int = 10) -> RunResult:
         status, error = "failed", str(exc)
     except Exception as exc:  # noqa: BLE001 - report every failure the same way
         status, error = "failed", f"{type(exc).__name__}: {exc}"
-        log.debug("%s", traceback.format_exc())
+        log.warning("%s", traceback.format_exc())
     finally:
         cache.close()
         for p in (temp, temp.with_name(temp.name + "-wal"), temp.with_name(temp.name + "-shm")):

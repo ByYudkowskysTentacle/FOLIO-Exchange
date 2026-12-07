@@ -228,3 +228,48 @@ def test_a_misshapen_recipe_from_a_vendor_is_refused_not_a_traceback(tmp_path):
     assert by_version["1.0.0"]["status"] == "installed"
     assert by_version["1.2.0"]["status"] == "invalid" and "could not be checked (TypeError" in \
         by_version["1.2.0"]["problem"]
+
+
+# ------------------------------------------------------- 25: a bug's traceback, and the truncated-download guard
+def test_an_unexpected_failure_logs_its_traceback_at_warning(site, monkeypatch, caplog):
+    from folio_exchange import runner
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("a bug in the build")
+
+    monkeypatch.setattr(runner, "build", broken)
+    with caplog.at_level(logging.WARNING):
+        assert main(["-s", str(site), "run", "chq", "--no-deliver"]) == 1
+    tracebacks = [r for r in caplog.records if r.levelno == logging.WARNING and "Traceback" in r.getMessage()]
+    assert tracebacks and "a bug in the build" in tracebacks[0].getMessage()
+
+
+def test_a_download_that_stops_early_fails_and_removes_nothing(site):
+    from folio_exchange.cache import Cache
+    from folio_exchange.client import FolioError
+    from folio_exchange.config import load_site
+    from folio_exchange.runner import client_for
+    from folio_exchange.sync import Syncer
+
+    assert main(["-s", str(site), "run", "chq", "--no-deliver"]) == 0     # a full cache to lose
+    s = load_site(site)
+    client = client_for(s)
+    client.connect()
+    real_pages = client.iter_pages
+
+    def first_page_only(path, key, query=None, page_size=None):   # the paging ended after one page
+        for page in real_pages(path, key, query, page_size):
+            yield page
+            return
+
+    client.iter_pages = first_page_only
+    client.count = lambda path: 1000                                     # FOLIO says it holds far more
+    cache = Cache(s.cache_path)
+    try:
+        before = cache.count("items")
+        with pytest.raises(FolioError, match=r"Fetched 2 items but FOLIO had 1,000; the download stopped early"):
+            Syncer(client, cache, s).sync_entity("items", "full", None)
+        assert cache.count("items") == before                           # nothing was removed from the cache
+        assert cache.get_meta("items.incomplete") == "1"                # the next run tries a full download again
+    finally:
+        cache.close()

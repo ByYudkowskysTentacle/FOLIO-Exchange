@@ -411,7 +411,6 @@ def load_feed(path, library, root=None) -> Feed       # root: the site folder, f
 def load_feed_data(raw, path, library, root=None) -> Feed   # used by `upgrade` to try a new range
 def load_all(site, library=None) -> tuple[list[Feed], dict[str, str]]   # good feeds, and name -> problem
 def load_feeds(site, library=None) -> list[Feed]      # ConfigError listing every bad feed
-def feed_errors(site, library) -> dict[str, str]
 def layout_signature(feed: Feed) -> dict              # what decides the delivered layout, as JSON data
 def layout_changes(before: dict, after: dict) -> list[str]   # in plain words; keys one side lacks are skipped
 def settings_changes(before: Feed, after: Feed) -> list[str] # checks, selection, options, reads, schedule,
@@ -483,7 +482,7 @@ def legacy_format_problem(pattern) -> str | None    # why legacy.date_format can
 @dataclass(frozen=True)
 class FieldDef: name: str; description: str; needs: frozenset[str]; date: bool = False
 FIELDS: dict[str, FieldDef]       # folio-chq-extract's 47 item fields; loan-derived fields need "loans"
-ITEM_FIELDS: dict[str, str]; DATE_FIELDS: set[str]
+DATE_FIELDS: set[str]
 def suggest(name: str) -> str | None             # closest field name, for "did you mean"
 def read_count(text: str) -> int | None          # a legacy loan count (replaces folio-chq-extract's _int), or None
 class Ref: (folio-chq-extract's, plus note_type_ids(names: str | list[str] | None) -> tuple[str, ...])

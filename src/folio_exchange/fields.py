@@ -80,7 +80,6 @@ FIELDS: dict[str, FieldDef] = {f.name: f for f in (
     _f("instance_suppressed", "Instance suppressed (Y/N)"),
 )}
 
-ITEM_FIELDS: dict[str, str] = {name: f.description for name, f in FIELDS.items()}
 DATE_FIELDS = {name for name, f in FIELDS.items() if f.date}
 
 

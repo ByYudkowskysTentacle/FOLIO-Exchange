@@ -1075,7 +1075,3 @@ def load_feeds(site: Site, library: RecipeLibrary | None = None) -> list[Feed]:
     if errors:
         raise ConfigError("\n".join(errors.values()))
     return feeds
-
-
-def feed_errors(site: Site, library: RecipeLibrary) -> dict[str, str]:
-    return load_all(site, library)[1]
