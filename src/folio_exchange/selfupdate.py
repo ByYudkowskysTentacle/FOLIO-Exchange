@@ -706,11 +706,9 @@ def prepare(tag: str, *, key: Any, install: dict | None = None, current: str = _
             _prune(updates, {version, f"from-{current}", HELPER})     # only now that the new copies are there
 
             result["stage"] = "build"
-            if new.exists():
-                shutil.rmtree(new)
-                if new.exists():
-                    raise Stopped("build", f"{new} is left from an earlier update and couldn't be removed. "
-                                           "Delete it, then try again.")
+            if not swaphelper._remove(new):     # removes what it can, then looks, so a folder that won't go gets this
+                raise Stopped("build", f"{new} is left from an earlier update and couldn't be removed. "
+                                       "Delete it, then try again.")
             work = folder / "build"
             work.mkdir()
             stage_dirs.append(new)

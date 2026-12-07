@@ -224,3 +224,35 @@ def test_a_python_that_does_not_start_is_a_qt_problem(tmp_path):
         raise subprocess.TimeoutExpired(argv, kw["timeout"])
 
     assert selfupdate.qt_problem(run, tmp_path / "program.new").startswith("its Python didn't start (")
+
+
+# ------------------------------------------------------------------ 25: a leftover program.new that won't go
+def test_a_leftover_program_new_that_cannot_be_removed_is_said_plainly(install, key, monkeypatch):
+    """The sentence for this was unreachable: shutil.rmtree raised before the check after it ran, so the person got
+    "The update stopped ([WinError 5] …)" instead."""
+    root = Path(install["root"])
+    fake_env(root / "program.new", "0.2.9")
+    remove = swaphelper._remove
+    monkeypatch.setattr(swaphelper, "_remove", lambda p: False if Path(p) == root / "program.new" else remove(p))
+    builder = Builder()
+    result = run_prepare(install, key, FakeGitHub(release(key[0])), builder=builder)
+    assert result["ok"] is False and result["stage"] == "build"
+    assert result["reason"] == (f"{root / 'program.new'} is left from an earlier update and couldn't be removed. "
+                                "Delete it, then try again.")
+    assert builder.calls == []
+
+
+# ------------------------------------------------------------------ 25: constants kept in two places
+def test_the_constants_kept_in_two_modules_stay_the_same():
+    """swaphelper.py imports nothing from the package (it runs from outside the program folder) and selfupdate.py
+    never imports updates.py (the wiring passes the key in), so each keeps its own copy. They mustn't drift."""
+    from folio_exchange import updates, updating
+
+    assert swaphelper.MARKER == updating.MARKER == selfupdate.MARKER
+    assert swaphelper.PROGRAM == updating.PROGRAM
+    assert selfupdate.REPO == updates.REPO
+    for tag in ["v0.3.0", "v10.20.30", "0.3.0", "v0.3", "v0.3.0-rc1", "v0.3.0\n", " v0.3.0", "V0.3.0", "", None,
+                "v01.2.3", "vx.y.z"]:
+        assert selfupdate.tag_version(tag) == updates.tag_version(tag), tag
+    request = object()
+    assert selfupdate._no_account(request) is request and updates._no_account(request) is request
