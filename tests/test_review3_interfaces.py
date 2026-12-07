@@ -370,3 +370,36 @@ def test_check_probes_only_what_the_enabled_feeds_need(site, monkeypatch, capsys
     assert cli.main(["-s", str(site), "check", "chq"]) == 0
     assert "marc" not in asked[0] and asked[0] == set(data["reads"])
     assert "marc" in asked[1]
+
+
+# ------------------------------------------------------------------ the app's "Register the scheduled task…"
+@needs_qt
+def test_a_task_of_another_site_is_named_in_the_app_and_no_console_opens(qtbot, site, monkeypatch):
+    """Regression: the refusal (schedule.task_clash) was printed in a console window that closed at once, and
+    the app said only "The task wasn't registered (exit code 1)"."""
+    from test_desktop_setup import LONG, click, window
+
+    from folio_exchange import schedule, siteops
+
+    clash = ("The scheduled task \"FOLIO-Exchange site\" already runs the site in D:\\Other\\site, whose folder "
+             "has the same name as this one. Registering would replace it and stop that site's feeds and alerts, "
+             "so nothing was changed.")
+    asked = []
+    monkeypatch.setattr(siteops, "task_registered", lambda root, run=None: False)
+    monkeypatch.setattr(schedule, "task_clash", lambda root, run=None: asked.append(root) or clash)
+    w = window(qtbot, site)
+    w.options.set_platform(windows=True)
+    w.start_console = lambda exe, args, folder: pytest.fail("a console opened for a registration that is refused")
+    w.select("options")
+    click(qtbot, w.options.register_button)
+    qtbot.waitUntil(lambda: not w.registering and w.options.register_result.text() == clash, timeout=LONG)
+    assert asked == [w.site_root]
+    assert w.options.register_button.isEnabled()                       # it can be tried again after a rename
+
+    def broken(root, run=None):
+        raise OSError("schtasks is missing")
+
+    monkeypatch.setattr(schedule, "task_clash", broken)
+    click(qtbot, w.options.register_button)
+    qtbot.waitUntil(lambda: not w.registering and "Couldn't check Task Scheduler" in
+                    w.options.register_result.text(), timeout=LONG)

@@ -38,7 +38,7 @@ from test_setup import KEYS, SFTP_PASSWORD, _ed25519_openssh, keyring  # noqa: E
 from test_sources import SHA, FakeGitHub, newer  # noqa: E402
 
 from folio_exchange import client as client_mod  # noqa: E402
-from folio_exchange import delivery, recipeops, runner, setupops, siteops, sources, views  # noqa: E402
+from folio_exchange import delivery, recipeops, runner, schedule, setupops, siteops, sources, views  # noqa: E402
 from folio_exchange.config import load_site, read_yaml  # noqa: E402
 from folio_exchange.desktop import forms, model, places  # noqa: E402
 from folio_exchange.desktop import options as options_module  # noqa: E402
@@ -1068,6 +1068,7 @@ def test_registering_the_task_runs_the_command_line_in_a_console_of_its_own(qtbo
     started = []
     looked = []
     monkeypatch.setattr(siteops, "task_registered", lambda root, run=None: looked.append(root) or bool(started))
+    monkeypatch.setattr(schedule, "task_clash", lambda root, run=None: None)        # never the real schtasks
     w = window(qtbot, site)
     w.options.set_platform(windows=True)                               # what Windows shows, wherever this runs
     w.start_console = lambda exe, args, folder: started.append((exe, args, folder)) or 0
@@ -1608,6 +1609,7 @@ def test_a_rename_the_core_refuses_changes_nothing_and_says_why(qtbot, site, mon
 
 def test_a_console_that_cannot_start_is_said(qtbot, site, monkeypatch):
     monkeypatch.setattr(siteops, "task_registered", lambda root, run=None: False)
+    monkeypatch.setattr(schedule, "task_clash", lambda root, run=None: None)        # never the real schtasks
     w = window(qtbot, site)
     w.options.set_platform(windows=True)
 

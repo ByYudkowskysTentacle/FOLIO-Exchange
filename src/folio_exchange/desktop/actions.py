@@ -18,7 +18,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QTimer
 
-from .. import __version__, recipeops, runner, setupops, siteops, sources, updates, views
+from .. import __version__, recipeops, runner, schedule, setupops, siteops, sources, updates, views
 from ..config import load_site
 from ..errors import ConfigError, FxError
 from . import installing, model, places, startup
@@ -111,6 +111,8 @@ class SetupActions:
                 self.builder_dialog.show_review(result, message)
         elif what == "rename":
             self._renamed(result, message)
+        elif what == "register-clash":
+            self._clash_looked(result, message)
         elif what == "register":
             self._registered(result, message)
         elif what == "task":
@@ -672,14 +674,27 @@ class SetupActions:
         self.errands.run(("task", n), lambda: siteops.task_registered(root))
 
     def register_task(self) -> None:
-        """Start `folio-exchange schedule --register` in a console window of its own, where schtasks asks for the
-        Windows password; when that window closes, look again whether the task is there."""
+        """Ask Task Scheduler first whether a task of this name runs another site's folder
+        (``schedule.task_clash``), and say so here, since the console window closes before its refusal can be
+        read. Otherwise start `folio-exchange schedule --register` in a console window of its own, where schtasks
+        asks for the Windows password; when that window closes, look again whether the task is there."""
         if self.registering or not self.options.windows:
             return
         self._follow_page()
+        root = self.site_root
+        self.registering = True
+        self.options.registering(True, "Checking Task Scheduler…")
+        self.errands.run(("register-clash", self._ask(("register",))), lambda: schedule.task_clash(root))
+
+    def _clash_looked(self, clash: str | None, message: str | None) -> None:
+        if message or clash:
+            self.registering = False
+            self.options.registering(False, f"Couldn't check Task Scheduler: {message}" if message else clash)
+            log.info("The scheduled task wasn't registered: %s", message or clash)
+            self.look_for_task()
+            return
         exe, args, folder = task_command(self.site_root)
         start = self.start_console
-        self.registering = True
         self.options.registering(True, "A console window is open. Type your Windows password there when it asks. "
                                        "The result shows here when that window closes.")
         log.info("Registering the scheduled task for %s in a console window", self.site_root)
