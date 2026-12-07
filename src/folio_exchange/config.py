@@ -384,12 +384,41 @@ def validate_site(cfg: dict) -> list[str]:
     return p
 
 
+def _trailing_comment(rest: str) -> str:
+    """The comment at the end of a ``key: value`` line, with the space before it ("" when there is none). ``rest``
+    is what follows the colon. A ``#`` inside a quoted value, or not after a space, is part of the value."""
+    value = rest.lstrip(" \t")
+    if value.startswith("#"):                                   # no value, only a comment
+        return " " + value
+    i = 0
+    if value[:1] in ("'", '"'):
+        quote, i = value[0], 1
+        while i < len(value):
+            if quote == '"' and value[i] == "\\":
+                i += 2
+                continue
+            if value[i] == quote:
+                if quote == "'" and value[i + 1:i + 2] == "'":     # '' is a quote inside single quotes
+                    i += 2
+                    continue
+                i += 1
+                break
+            i += 1
+    found = re.search(r"[ \t]+#", value[i:])
+    return value[i + found.start():] if found else ""
+
+
 def rewrite_key(path: Path, key: str, value: str) -> None:
-    """Set a top-level ``key: value`` line in a settings file, keeping its comments and layout."""
+    """Set a top-level ``key: value`` line in a settings file, keeping its comments and layout: a comment at the
+    end of the line stays, and ``key : value`` (a space before the colon) is found too."""
     text = path.read_text(encoding="utf-8-sig")
     line = f"{key}: {value}"
-    pattern = re.compile(rf"^{re.escape(key)}:.*$", re.M)
-    text = pattern.sub(line, text, count=1) if pattern.search(text) else text.rstrip("\n") + f"\n{line}\n"
+    pattern = re.compile(rf"^{re.escape(key)}[ \t]*:(?P<rest>[^\n]*)$", re.M)
+    found = pattern.search(text)                                # read_text turned any \r\n into \n
+    if found:
+        text = text[:found.start()] + line + _trailing_comment(found.group("rest")) + text[found.end():]
+    else:
+        text = text.rstrip("\n") + f"\n{line}\n"
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(text, encoding="utf-8")
     tmp.replace(path)

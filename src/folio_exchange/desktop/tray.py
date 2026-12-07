@@ -32,7 +32,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 from .. import updates
 from ..config import find_site
 from ..errors import FxError
-from ..logsetup import setup_logging
+from ..logsetup import LOG_FILE, setup_logging
 from . import installing, places, single, startup, theme, watch
 from .worker import MainThreadCollector, Reader
 
@@ -49,6 +49,7 @@ NO_TRAY = ("This computer has no system tray that FOLIO-Exchange can use, so it 
 BUSY = ("The FOLIO-Exchange tray seems to be running already, but it isn't responding. End it in Task Manager, then "
         "start it again.")
 ELSEWHERE = "The FOLIO-Exchange tray is already running in another of your Windows sessions."
+TRAY_RESTART = "If the tray stops working properly, quit it and start it again."
 NO_SITES = ("No site is watched from the tray yet. Open a site, go to Options and turn on Watch this site from the "
             "tray.")
 
@@ -78,10 +79,14 @@ class Tray(QObject):
     """The tray icon, its menu and its notifications. ``show_message``, ``show_notice``, ``launch``,
     ``look_for_update`` and ``quit_app`` are methods tests replace."""
 
-    def __init__(self, sites=places.watched_sites, poll_ms: int = POLL_MS, parent: QObject | None = None) -> None:
+    def __init__(self, sites=places.read_watched, poll_ms: int = POLL_MS, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self.sites_of = sites
-        self.roots: list[Path] = list(sites())
+        try:
+            self.roots: list[Path] = list(sites())
+        except places.TrayListUnreadable as exc:     # read again at every poll; never taken as an empty list
+            log.warning("%s", exc)
+            self.roots = []
         self.looks: dict[str, dict] = {}
         self.readers: dict[str, Reader] = {}
         self.task_told: dict[str, str | None] = {}
@@ -167,8 +172,14 @@ class Tray(QObject):
         self.refresh()
 
     def _follow_list(self) -> bool:
-        """Take the list of sites as saved now; close when it's empty. Returns whether there are sites."""
-        roots = list(self.sites_of())
+        """Take the list of sites as saved now; close when it's empty. Returns whether there are sites. A list
+        that can't be read this time is logged and the sites already known are kept: only a list that says it's
+        empty closes the tray."""
+        try:
+            roots = list(self.sites_of())
+        except places.TrayListUnreadable as exc:
+            log.warning("%s The tray keeps watching the %d site(s) it knows.", exc, len(self.roots))
+            return bool(self.roots)
         if roots != self.roots:
             self.roots = roots
             keep = {str(r) for r in roots}
@@ -353,8 +364,11 @@ def run_tray(named: str | None, *, verbose: bool = False, console: bool = True) 
     qapp.setQuitOnLastWindowClosed(False)             # the tray has no window; quitting is in its menu
     theme.apply(qapp)
     collector = MainThreadCollector(qapp).start()
+    from .app import reporting_unexpected  # the window's hook, so an exception in a slot is shown, not lost
+
     try:
-        return _run_tray(qapp, named, verbose, console)
+        with reporting_unexpected(str(places.local_dir() / "logs" / LOG_FILE), TRAY_RESTART):
+            return _run_tray(qapp, named, verbose, console)
     except Exception as exc:  # noqa: BLE001 - started at sign-in with no console: say it, and log it
         log.exception("The FOLIO-Exchange tray could not start")
         fail(f"The FOLIO-Exchange tray couldn't start: {type(exc).__name__}: {exc}", console)
@@ -381,7 +395,12 @@ def _run_tray(qapp: QApplication, named: str | None, verbose: bool, console: boo
         fail(BUSY if kind == "busy" else ELSEWHERE, console)
         return 1
     try:
-        if not places.watched_sites():
+        try:
+            watched = places.read_watched()
+        except places.TrayListUnreadable as exc:
+            fail(f"{exc} The tray didn't start. Try again in a moment.", console)
+            return 1
+        if not watched:
             log.info("No site is watched from the tray, so it doesn't start")
             if console:
                 print(NO_SITES, file=sys.stderr, flush=True)
