@@ -3,7 +3,11 @@ line disagreeing, and docs, tests and dead code. Widget tests run only where Qt 
 run everywhere."""
 from __future__ import annotations
 
+import json
 import logging
+import re
+import shutil
+import subprocess
 
 import pytest
 from conftest import QT_LOADS
@@ -215,3 +219,35 @@ def test_the_tray_runs_with_the_exception_hook(quiet_tray_start, monkeypatch):
     assert hook is desktop_app.report_unexpected and sys.excepthook is before
     assert where == str(places.local_dir() / "logs" / "folio-exchange.log")
     assert restart == "If the tray stops working properly, quit it and start it again."
+
+
+# ------------------------------------------------------------------ 24: the page's badges for a run that sent nothing
+def _app_js() -> str:
+    from folio_exchange import ui
+
+    return (ui.WEB / "app.js").read_text(encoding="utf-8")
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js to run the page's script")
+def test_the_pages_badges_never_show_ok_for_a_run_that_sent_nothing():
+    """Regression: the sidebar, the feed's Last run, the history and a run's own badges showed a green "OK" for a
+    run of a feed with no delivery, though the server sends last_not_sent and not_sent (the app read them).
+
+    Node runs the page's pure helpers; the rest checks the page's script by its text, as tests/test_ui.py does.
+    Neither renders the page in a browser."""
+    js = _app_js()
+    pure = js[js.index("// ---- pure helpers: begin"):js.index("// ---- pure helpers: end")]
+    script = pure + """
+console.log(JSON.stringify([runStatus("success", true), runStatus("success", false), runStatus("success", undefined),
+                            runStatus("held", true), runStatus(null, false)]));
+"""
+    out = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
+    assert out == ["built", "success", "success", "held", None]
+    # Every badge of a run's status goes through runStatus, with the not-sent flag the server sends for it.
+    assert "badge(runStatus(f.last_status, f.last_not_sent))" in js                 # the sidebar
+    assert "badge(runStatus(last.status, last.not_sent))" in js                     # the feed's Last run
+    assert "badge(runStatus(r.status, r.not_sent))" in js                           # the history
+    assert "badge(runStatus(run.status || R.status, run.not_sent))" in js           # a run's head
+    assert 'badge(runStatus(run.status, run.not_sent)), " ", runLabel(run)' in js   # its summary, in words too
+    assert "Open the run of ${when(r.started)}: ${runLabel(r)}" in js              # what a screen reader hears
+    assert not re.search(r"badge\((f\.last_status|last\.status|r\.status|run\.status)", js)
