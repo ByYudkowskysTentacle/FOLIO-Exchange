@@ -78,10 +78,14 @@ class Tray(QObject):
     """The tray icon, its menu and its notifications. ``show_message``, ``show_notice``, ``launch``,
     ``look_for_update`` and ``quit_app`` are methods tests replace."""
 
-    def __init__(self, sites=places.watched_sites, poll_ms: int = POLL_MS, parent: QObject | None = None) -> None:
+    def __init__(self, sites=places.read_watched, poll_ms: int = POLL_MS, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self.sites_of = sites
-        self.roots: list[Path] = list(sites())
+        try:
+            self.roots: list[Path] = list(sites())
+        except places.TrayListUnreadable as exc:     # read again at every poll; never taken as an empty list
+            log.warning("%s", exc)
+            self.roots = []
         self.looks: dict[str, dict] = {}
         self.readers: dict[str, Reader] = {}
         self.task_told: dict[str, str | None] = {}
@@ -167,8 +171,14 @@ class Tray(QObject):
         self.refresh()
 
     def _follow_list(self) -> bool:
-        """Take the list of sites as saved now; close when it's empty. Returns whether there are sites."""
-        roots = list(self.sites_of())
+        """Take the list of sites as saved now; close when it's empty. Returns whether there are sites. A list
+        that can't be read this time is logged and the sites already known are kept: only a list that says it's
+        empty closes the tray."""
+        try:
+            roots = list(self.sites_of())
+        except places.TrayListUnreadable as exc:
+            log.warning("%s The tray keeps watching the %d site(s) it knows.", exc, len(self.roots))
+            return bool(self.roots)
         if roots != self.roots:
             self.roots = roots
             keep = {str(r) for r in roots}
@@ -381,7 +391,12 @@ def _run_tray(qapp: QApplication, named: str | None, verbose: bool, console: boo
         fail(BUSY if kind == "busy" else ELSEWHERE, console)
         return 1
     try:
-        if not places.watched_sites():
+        try:
+            watched = places.read_watched()
+        except places.TrayListUnreadable as exc:
+            fail(f"{exc} The tray didn't start. Try again in a moment.", console)
+            return 1
+        if not watched:
             log.info("No site is watched from the tray, so it doesn't start")
             if console:
                 print(NO_SITES, file=sys.stderr, flush=True)

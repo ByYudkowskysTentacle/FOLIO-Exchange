@@ -706,6 +706,10 @@ class SetupActions:
         only asks it to read the list again (and to close when it's empty)."""
         try:
             places.watch_site(self.site_root, on)
+        except places.TrayListUnreadable as exc:
+            self.show_tray_settings()
+            self.options.tray_said(f"{exc} Nothing was changed.")
+            return
         except OSError as exc:
             self.show_tray_settings()
             self.options.tray_said(f"Couldn't save the tray's list of sites: {exc}")
