@@ -14,6 +14,7 @@ from __future__ import annotations
 import gc
 import logging
 import threading
+import traceback
 from collections.abc import Callable
 from typing import Any
 
@@ -86,10 +87,11 @@ class Reader(QObject):
             try:
                 result, error = fn(), None
             except (FxError, LookupError) as exc:     # the window logs and shows its message (as for Errands)
-                log.debug("A read failed", exc_info=True)
+                log.debug("A read failed: %s: %s", type(exc).__name__, exc)
                 result, error = None, exc
             except Exception as exc:  # noqa: BLE001 - shown in the window; the details go to the log
-                log.warning("A read failed unexpectedly", exc_info=True)
+                # The traceback as text, not exc_info: a log record kept by a handler would keep the error alive.
+                log.warning("A read failed unexpectedly:\n%s", traceback.format_exc().rstrip())
                 result, error = None, exc
             try:
                 self._answer.emit(serial, result, error)

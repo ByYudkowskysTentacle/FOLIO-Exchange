@@ -156,9 +156,9 @@ def test_a_read_that_fails_unexpectedly_logs_its_traceback_at_warning(qtbot, cap
             reader.read(fn)
             qtbot.waitUntil(lambda: not reader.busy, timeout=10_000)
     assert [type(e).__name__ for e in answers] == ["TypeError", "FxError"]
-    warned = [r for r in caplog.records if r.levelno == logging.WARNING]
-    assert len(warned) == 1 and warned[0].exc_info and warned[0].exc_info[0] is TypeError
-    assert any(r.levelno == logging.DEBUG and r.exc_info and r.exc_info[0] is FxError for r in caplog.records)
+    warned = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warned) == 1 and "Traceback" in warned[0] and "TypeError: snapshot" in warned[0]
+    assert any(r.levelno == logging.DEBUG and "FxError: No site.yaml" in r.getMessage() for r in caplog.records)
 
 
 # ------------------------------------------------------------------ 23: the exception hook from the first dialog
