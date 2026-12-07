@@ -375,9 +375,21 @@ def _site_parts(root: Path) -> tuple[Path, Path | None, Path]:
         return root / "feeds", root / "recipes", root / "data" / "history.sqlite"
 
 
+def sqlite_uri(path: str | os.PathLike, *, mode: str = "ro") -> str:
+    """A ``file:`` URI that opens ``path`` in SQLite with ``mode``, built by SQLite's rules rather than
+    ``Path.as_uri()``: that gives ``file://server/share/…`` for a network share, and SQLite refuses any host
+    but none or localhost. A share's path gets four slashes (``file:////server/share/…``); a drive letter,
+    mapped or not, stays as it is (``file:///C:/…``); ``%``, ``?`` and ``#`` are percent-encoded."""
+    text = os.path.abspath(os.fspath(path))
+    if os.name == "nt":
+        text = text.replace("\\", "/")
+    text = text.replace("%", "%25").replace("?", "%3F").replace("#", "%23")
+    return f"file://{'' if text.startswith('/') else '/'}{text}?mode={mode}"
+
+
 def _backup(src: Path, dest: Path) -> None:
     """A consistent copy of a database another program may be writing, through SQLite's backup API."""
-    source = sqlite3.connect(f"{Path(src).resolve().as_uri()}?mode=ro", uri=True)
+    source = sqlite3.connect(sqlite_uri(src), uri=True)
     try:
         target = sqlite3.connect(str(dest))
         try:
