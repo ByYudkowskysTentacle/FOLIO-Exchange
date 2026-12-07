@@ -31,7 +31,16 @@ from . import __version__
 from .config import BUNDLED_RECIPES, Site
 from .errors import ConfigError, FxError, RecipeError
 from .history import History
-from .recipe import ID_RE, Feed, Recipe, RecipeLibrary, load_recipe_file, parse_uses, version_matches
+from .recipe import (
+    ID_RE,
+    Feed,
+    Recipe,
+    RecipeLibrary,
+    load_recipe_file,
+    parse_uses,
+    unreadable_recipe,
+    version_matches,
+)
 
 SOURCES_FILE = Path(__file__).parent / "recipe_sources.yaml"
 PROVENANCE_FILE = "sources.json"
@@ -329,6 +338,10 @@ def _check(site: Site, library: RecipeLibrary, source_id: str, commit: str | Non
                     raise RecipeError(f"the file says {r.id} {r.version_str}, but is named {rid}/{ver}.yaml")
             except (RecipeError, ConfigError) as exc:
                 item.update(status="invalid", problem=str(exc))
+                recipes.append(item)
+                continue
+            except Exception as exc:  # noqa: BLE001 - one odd file must never stop the look at the others
+                item.update(status="invalid", problem=unreadable_recipe(exc))
                 recipes.append(item)
                 continue
             status = _status(library, rid, r.version, content)

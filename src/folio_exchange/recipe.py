@@ -519,6 +519,13 @@ def load_recipe_file(path: Path) -> Recipe:
     return Recipe(id=data["recipe"], version=parse_version(data["version"]), data=data, path=path)
 
 
+def unreadable_recipe(exc: Exception) -> str:
+    """The problem recorded for a recipe file whose checks failed with something other than RecipeError (a
+    setting of a shape no check expected, such as columns: 5)."""
+    return (f"could not be checked ({type(exc).__name__}: {exc}); a setting may have the wrong shape (a single "
+            "value where a list belongs, or the reverse). Compare it with a bundled recipe.")
+
+
 def _normalised(content: bytes) -> bytes:
     """A recipe file's bytes apart from line endings and a byte-order mark (a Windows checkout may store CRLF)."""
     return content.removeprefix(b"\xef\xbb\xbf").replace(b"\r\n", b"\n")
@@ -551,6 +558,9 @@ class RecipeLibrary:
                     r = load_recipe_file(path)
                 except RecipeError as exc:
                     self._problems.append(f"{path}:\n  " + str(exc).replace("\n", "\n  "))
+                    continue
+                except Exception as exc:  # noqa: BLE001 - one odd recipe file must never stop every command
+                    self._problems.append(f"{path}:\n  {unreadable_recipe(exc)}")
                     continue
                 kept = self._recipes.setdefault((r.id, r.version), r)
                 if kept is not r:

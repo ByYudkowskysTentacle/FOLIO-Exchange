@@ -184,3 +184,47 @@ def test_two_previews_of_one_site_at_once_each_have_their_own_cache(site, monkey
     assert seen["inner"].status == "preview" and outer.status == "preview", (seen["inner"].report, outer.report)
     assert seen["outer_left"]                                 # the second preview never removed the first one's
     assert not list((site / "data").glob("preview-cache*"))   # both cleaned up afterwards, and the stale one too
+
+
+# ------------------------------------------------------- 21: a malformed recipe file
+def misshapen_recipe(version="1.2.0") -> bytes:
+    """A recipe whose checks fail with a TypeError rather than a RecipeError (columns: 5, not a list)."""
+    import yaml
+    from test_sources import newer
+
+    data = yaml.safe_load(newer(version))
+    next(o for o in data["outputs"] if o["format"] == "delimited")["columns"] = 5
+    return yaml.safe_dump(data, sort_keys=False).encode("utf-8")
+
+
+def test_a_misshapen_recipe_file_is_a_problem_not_a_traceback(site, capsys):
+    from folio_exchange.config import load_site
+    from folio_exchange.recipe import RecipeLibrary
+
+    s = load_site(site)
+    path = s.recipe_dirs[0] / "chq-academic" / "1.2.0.yaml"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(misshapen_recipe())
+    (problem,) = RecipeLibrary(s.recipe_dirs).problems()
+    assert str(path) in problem and "could not be checked (TypeError" in problem
+    assert main(["-s", str(site), "run", "chq", "--no-deliver"]) == 0    # the other recipes still load
+    main(["-s", str(site), "feeds"])
+    out = capsys.readouterr()
+    assert "Traceback" not in out.out + out.err
+
+
+def test_a_misshapen_recipe_from_a_vendor_is_refused_not_a_traceback(tmp_path):
+    from sitekit import make_site
+    from test_sources import BUNDLED, FakeGitHub
+
+    from folio_exchange import sources
+    from folio_exchange.config import load_site
+    from folio_exchange.recipe import RecipeLibrary
+
+    s = load_site(make_site(tmp_path / "site", "https://folio.example.org"))
+    gh = FakeGitHub({"recipes/chq-academic/1.0.0.yaml": BUNDLED, "recipes/chq-academic/1.2.0.yaml": misshapen_recipe()})
+    result = sources.check(s, RecipeLibrary(s.recipe_dirs), "foliohq", http=gh)
+    by_version = {r["version"]: r for r in result["recipes"]}
+    assert by_version["1.0.0"]["status"] == "installed"
+    assert by_version["1.2.0"]["status"] == "invalid" and "could not be checked (TypeError" in \
+        by_version["1.2.0"]["problem"]

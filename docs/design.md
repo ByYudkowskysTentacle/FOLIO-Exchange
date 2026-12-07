@@ -392,7 +392,9 @@ def version_matches(version, spec: str) -> bool
 def parse_uses(uses) -> tuple[str, str]               # ("chq-academic", "^1.0"); RecipeError without a range
 class RecipeLibrary:
     def __init__(self, dirs: list[Path]) -> None
-    def all() / ids() / versions(id) / latest(id) / problems()
+    def all() / ids() / versions(id) / latest(id) / problems()   # a file that fails to load with any exception,
+                                                      # not only RecipeError, is a problem (unreadable_recipe), never
+                                                      # a traceback; sources.check refuses such a file the same way
     def resolve(self, uses: str) -> Recipe            # RecipeError listing the versions that exist
     def newer_major(self, uses: str) -> Recipe | None # highest version newer than anything the range allows
     def shadow_warnings(self) -> list[str]            # a file used in place of a different copy of the same
