@@ -103,8 +103,15 @@ def _new_run_dir(base: Path, prefix: str = "", hist: History | None = None) -> P
 
 
 def _write_report(run_dir: Path | None, report: dict) -> None:
+    """Write run-report.json. A file that can't be written (a full disk, a locked file) is logged and never
+    stops the caller: the history row, which holds the same report, must still be finished, or a run whose files
+    were sent would stay `running` and the next pass would fail it and send them again."""
     if run_dir is not None and run_dir.exists():
-        (run_dir / "run-report.json").write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
+        try:
+            (run_dir / "run-report.json").write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
+        except OSError as exc:
+            log.warning("Couldn't write run-report.json in %s (%s). The run history still has the report.",
+                        run_dir, exc)
 
 
 def _major(version: str | None) -> str | None:
