@@ -667,15 +667,26 @@ def source_change_note(before: dict | None, after: dict) -> str | None:
             "before they reach the vendor (send them with `folio-exchange release <feed>`, or Release on the page).")
 
 
+UNKNOWN_SOURCE = "an unknown FOLIO"
+
+
 def other_folio(cache: Cache, site: Site) -> str | None:
-    """The FOLIO a cache was filled from, when it is not this site's (a changed address or tenant)."""
+    """The FOLIO a cache was filled from, when it is not this site's (a changed address or tenant). A cache
+    that holds anything but records no source is UNKNOWN_SOURCE: ``sync`` stamps the source before its first
+    download, so only a version from before it (or one whose every sync failed) leaves such a cache, and it may
+    hold another FOLIO's records."""
     have = cache.get_meta("folio_source")
-    return have if have is not None and have != folio_source(site) else None
+    if have is None:
+        return None if cache.is_empty() else UNKNOWN_SOURCE
+    return have if have != folio_source(site) else None
 
 
 def sync(site: Site, reads: set[str], full: bool = False) -> dict:
     """Update the shared cache. A damaged cache is moved aside once and rebuilt with a full download, and so is
-    one filled from another FOLIO: a delta on top of it would mix two catalogues."""
+    one filled from another FOLIO (or an unknown one): a delta on top of it would mix two catalogues. An empty
+    cache is stamped with this FOLIO before anything is downloaded, so a sync that fails part way and a change
+    of address or tenant before the next one can't mix them either, and the next sync against the same FOLIO
+    carries on from what finished."""
     for attempt in (1, 2):
         cache = None
         try:
@@ -687,8 +698,9 @@ def sync(site: Site, reads: set[str], full: bool = False) -> dict:
                 log.warning("The local cache holds records from %s, not %s; moved aside to %s, downloading "
                             "everything from this FOLIO", other, folio_source(site), moved.name)
                 cache, full = Cache(site.cache_path), True
+            if cache.get_meta("folio_source") is None:
+                cache.set_meta("folio_source", folio_source(site))
             result = Syncer(client_for(site), cache, site).run(reads, force_full=full)
-            cache.set_meta("folio_source", folio_source(site))
             return as_dict(result)
         except sqlite3.DatabaseError as exc:
             if cache is not None:
