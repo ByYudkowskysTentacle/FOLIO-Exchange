@@ -80,7 +80,6 @@ FIELDS: dict[str, FieldDef] = {f.name: f for f in (
     _f("instance_suppressed", "Instance suppressed (Y/N)"),
 )}
 
-ITEM_FIELDS: dict[str, str] = {name: f.description for name, f in FIELDS.items()}
 DATE_FIELDS = {name for name, f in FIELDS.items() if f.date}
 
 
@@ -131,8 +130,9 @@ def _join(*parts: Any) -> str:
 
 
 def _one_line(value: Any) -> str:
-    """A call number part on one line: line breaks typed as on a spine label, and runs of spaces, become
-    single spaces, so no row of a delimited file is split."""
+    """Free text from an item on one line (call number parts, volume, enumeration, chronology, copy number, item
+    identifier, number of pieces): line breaks typed as on a spine label, and runs of spaces, become single
+    spaces, so no row of a delimited file is split."""
     return " ".join(str(value).split()) if value else ""
 
 
@@ -218,7 +218,9 @@ class RowBuilder:
         suffix = _own_suffix(number, _one_line(cn.get("suffix")))
         call_number = _join(prefix, number, suffix)
         location_name = loc.get("discoveryDisplayName") or loc.get("name", "")
-        copy = item.get("copyNumber")
+        copy = _one_line(item.get("copyNumber"))
+        volume, enumeration = _one_line(item.get("volume")), _one_line(item.get("enumeration"))
+        chronology = _one_line(item.get("chronology"))
         return {
             "instance_id": instance.get("id", ""),
             "instance_hrid": instance.get("hrid", ""),
@@ -226,7 +228,7 @@ class RowBuilder:
             "holdings_hrid": holdings.get("hrid", ""),
             "item_id": item.get("id", ""),
             "item_hrid": item.get("hrid", ""),
-            "item_identifier": item.get("itemIdentifier") or "",
+            "item_identifier": _one_line(item.get("itemIdentifier")),
             "barcode": item.get("barcode") or "",
             "material_type": _name(ref.material_types, item.get("materialTypeId")),
             "loan_type": _name(ref.loan_types, item.get("permanentLoanTypeId")),
@@ -258,21 +260,15 @@ class RowBuilder:
             "call_number": call_number,
             "call_number_bare": number,
             "item_level_call_number": _one_line(item.get("itemLevelCallNumber")),
-            "call_number_full": _join(
-                call_number,
-                item.get("volume"),
-                item.get("enumeration"),
-                item.get("chronology"),
-                f"c.{copy}" if copy else None,
-            ),
+            "call_number_full": _join(call_number, volume, enumeration, chronology, f"c.{copy}" if copy else None),
             "call_number_prefix": prefix,
             "call_number_suffix": suffix,
             "call_number_type": _name(ref.call_number_types, cn.get("typeId")),
-            "volume": item.get("volume") or "",
-            "enumeration": item.get("enumeration") or "",
-            "chronology": item.get("chronology") or "",
-            "copy_number": copy or "",
-            "number_of_pieces": item.get("numberOfPieces") or "",
+            "volume": volume,
+            "enumeration": enumeration,
+            "chronology": chronology,
+            "copy_number": copy,
+            "number_of_pieces": _one_line(item.get("numberOfPieces")),
             "item_suppressed": "Y" if item.get("discoverySuppress") else "N",
             "instance_suppressed": "Y" if instance.get("discoverySuppress") or instance.get("staffSuppress") else "N",
         }
