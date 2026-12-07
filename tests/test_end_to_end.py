@@ -141,11 +141,28 @@ def test_safety_check_blocks_delivery_and_release_overrides(site, folio):
     assert report(runs(site)[-1])["status"] == "success"
 
 
-def test_retries_and_relogin(site, folio):
+def test_retries_and_relogin(site, folio, monkeypatch):
     folio.fail_next = [503, 502]
     assert main(["-s", str(site), "sync"]) == 0
-    folio.expire_tokens = True                                      # server rejects old token -> log in again
-    assert main(["-s", str(site), "run", "chq", "--skip-sync", "--no-deliver"]) == 0
+    assert folio.fail_next == []                                    # both refusals were retried
+    # FOLIO stops taking the token part way through a run: the client's next request gets a 401, logs in again
+    # once and goes on. (Each command logs in afresh, so the token must expire inside one command.)
+    real, calls = client_mod.FolioClient.request, []
+
+    def expiring(self, method, path, **kw):
+        calls.append(path)
+        if len(calls) == 3:
+            folio.expire_tokens = True
+        return real(self, method, path, **kw)
+
+    monkeypatch.setattr(client_mod.FolioClient, "request", expiring)
+    login = "POST /authn/login-with-expiry"
+    start = len(folio.requests)
+    assert main(["-s", str(site), "run", "chq", "--no-deliver"]) == 0
+    seen = folio.requests[start:]
+    assert seen.count(login) == 2 and len(calls) > 3                 # the first login, and one more after the 401
+    again = seen.index(login, seen.index(login) + 1)
+    assert seen[again - 1] == seen[again + 1]                        # the refused request, asked again after it
     assert main(["-s", str(site), "check"]) == 0
 
 
