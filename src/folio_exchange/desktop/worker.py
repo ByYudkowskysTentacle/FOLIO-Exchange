@@ -65,7 +65,8 @@ class JobWatcher(QObject):
 
 class Reader(QObject):
     """Runs a read (``snapshot`` of a site) in a daemon thread and hands back its result or its exception, so
-    a slow drive never freezes the window. Only the newest read's answer is delivered."""
+    a slow drive never freezes the window. Only the newest read's answer is delivered. An exception other than
+    FxError or LookupError is logged here at WARNING with its traceback."""
 
     done = Signal(object, object)            # (result, exception): one of them is None
     _answer = Signal(int, object, object)    # from the reading thread, queued to this object's thread
@@ -84,8 +85,11 @@ class Reader(QObject):
         def body() -> None:
             try:
                 result, error = fn(), None
+            except (FxError, LookupError) as exc:     # the window logs and shows its message (as for Errands)
+                log.debug("A read failed", exc_info=True)
+                result, error = None, exc
             except Exception as exc:  # noqa: BLE001 - shown in the window; the details go to the log
-                log.debug("Reading the site failed", exc_info=True)
+                log.warning("A read failed unexpectedly", exc_info=True)
                 result, error = None, exc
             try:
                 self._answer.emit(serial, result, error)

@@ -94,6 +94,7 @@ class Jobs:
             handler = _JobLog(job, threading.get_ident())
             root = logging.getLogger()
             root.addHandler(handler)
+            unexpected: str | None = None
             try:
                 job.result = work()
                 job.status = "done"
@@ -103,10 +104,13 @@ class Jobs:
                 job.status, job.error = "error", str(exc)
             except Exception as exc:  # noqa: BLE001 - shown to the person; the details go to the log
                 job.status, job.error = "error", f"{type(exc).__name__}: {exc}"
-                log.debug("%s", traceback.format_exc())
+                unexpected = traceback.format_exc()
             finally:
                 job.seconds = round(time.monotonic() - job.started, 1)
                 root.removeHandler(handler)
+            if unexpected:              # after the job's own log: the person sees the error, the log the traceback
+                log.warning("The %s%s failed unexpectedly:\n%s", kind, f" of {feed}" if feed else "",
+                            unexpected.rstrip())
 
         job.thread = threading.Thread(target=body, name=f"fx-job-{job.id}", daemon=True)
         job.thread.start()

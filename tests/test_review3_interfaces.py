@@ -105,3 +105,57 @@ def test_options_says_the_tray_list_cannot_be_read_and_changes_nothing(qtbot, si
     w.watch_from_tray(True)
     assert "is damaged. Nothing was changed." in w.options.tray_result.text()
     assert (places.local_dir() / places.TRAY_FILE).read_text(encoding="utf-8") == damaged
+
+
+# ------------------------------------------------------------------ 23: unexpected tracebacks at WARNING
+def test_a_job_that_fails_unexpectedly_logs_its_traceback_at_warning(caplog):
+    """Regression: the traceback went to DEBUG only, so a library's log held one line for a bug."""
+    from folio_exchange.errors import FxError
+    from folio_exchange.jobs import Jobs
+
+    def broken():
+        raise KeyError("delivery")
+
+    jobs = Jobs()
+    with caplog.at_level(logging.INFO, logger="folio_exchange"):
+        job = jobs.start("run", "chq", broken)
+        job.thread.join(10)
+    assert job.error == "KeyError: 'delivery'"
+    warned = [r for r in caplog.records if r.levelno == logging.WARNING and r.name == "folio_exchange.jobs"]
+    assert len(warned) == 1 and "The run of chq failed unexpectedly" in warned[0].getMessage()
+    assert "Traceback" in warned[0].getMessage() and "in broken" in warned[0].getMessage()
+    assert not any("Traceback" in line for line in job.lines)          # the person's log shows the error only
+    caplog.clear()
+
+    def refused():
+        raise FxError("Another action is still running.")
+
+    with caplog.at_level(logging.INFO, logger="folio_exchange"):
+        job = jobs.start("preview", None, refused)
+        job.thread.join(10)
+    assert job.error == "Another action is still running." and "Traceback" not in caplog.text
+
+
+@needs_qt
+def test_a_read_that_fails_unexpectedly_logs_its_traceback_at_warning(qtbot, caplog):
+    from folio_exchange.desktop.worker import Reader
+    from folio_exchange.errors import FxError
+
+    reader = Reader()
+    answers = []
+    reader.done.connect(lambda result, error: answers.append(error))
+
+    def broken():
+        raise TypeError("snapshot")
+
+    def expected():
+        raise FxError("No site.yaml in the folder.")
+
+    with caplog.at_level(logging.DEBUG, logger="folio_exchange"):
+        for fn in (broken, expected):
+            reader.read(fn)
+            qtbot.waitUntil(lambda: not reader.busy, timeout=10_000)
+    assert [type(e).__name__ for e in answers] == ["TypeError", "FxError"]
+    warned = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warned) == 1 and warned[0].exc_info and warned[0].exc_info[0] is TypeError
+    assert any(r.levelno == logging.DEBUG and r.exc_info and r.exc_info[0] is FxError for r in caplog.records)
