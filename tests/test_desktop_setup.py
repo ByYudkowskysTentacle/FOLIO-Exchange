@@ -1076,7 +1076,7 @@ def test_registering_the_task_runs_the_command_line_in_a_console_of_its_own(qtbo
     qtbot.waitUntil(lambda: looked and not w.errands.pending, timeout=LONG)
     assert w.options.registered.text().startswith("Task Scheduler doesn't have this site's task yet")
     click(qtbot, w.options.register_button)
-    qtbot.waitUntil(lambda: started and not w.errands.pending and not w.registering, timeout=LONG)
+    qtbot.waitUntil(lambda: bool(started) and not w.errands.pending and not w.registering, timeout=LONG)
     (exe, args, folder), = started
     assert args[-4:] == ["--site", str(site.resolve()), "schedule", "--register"]
     assert Path(folder) == Path(sys.executable).parent                 # never the current folder
