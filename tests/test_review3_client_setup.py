@@ -7,11 +7,16 @@ from unittest import mock
 
 import pytest
 import requests
+import test_setup
+from sitekit import FOLIO_TEST_PASSWORD
 
 from folio_exchange import client as client_mod
-from folio_exchange import delivery
+from folio_exchange import delivery, setupops
 from folio_exchange.client import FolioClient
-from folio_exchange.errors import DeliveryError
+from folio_exchange.config import read_yaml, write_yaml
+from folio_exchange.errors import ConfigError, DeliveryError
+
+keyring = test_setup.keyring        # the in-memory keyring in place of Credential Manager
 
 
 # ------------------------------------------------------------ a fake FOLIO session for the client's own tests
@@ -241,3 +246,34 @@ def test_the_known_hosts_login_refuses_a_server_it_does_not_know(tmp_path, monke
     with pytest.raises(paramiko.SSHException, match="not found in known_hosts"):
         delivery.check_delivery({**d, "known_hosts": str(tmp_path / "missing")})
     assert isinstance(seen["policy"], paramiko.RejectPolicy)
+
+
+# ------------------------------------------------------------ 16: "Change connection" and an edit made meanwhile
+def test_a_change_of_connection_never_overwrites_an_edit_made_during_its_login(tmp_path, folio, keyring,
+                                                                               monkeypatch):
+    """Regression (review 3, finding 16): connect read site.yaml, logged in (seconds), then wrote its stale copy
+    back, so an edit made meanwhile (the app saving alerts, a hand edit) was lost without a word."""
+    root = tmp_path / "s"
+    setupops.connect(root, folio.url, "diku", "fx_reader", FOLIO_TEST_PASSWORD)
+    path = root / "site.yaml"
+    real = setupops.FolioClient.connect
+
+    def edit_meanwhile(self):
+        real(self)
+        raw = read_yaml(path)
+        write_yaml(path, {**raw, "alerts": {"on": "never"}}, "edited in another window")
+
+    monkeypatch.setattr(setupops.FolioClient, "connect", edit_meanwhile)
+    with pytest.raises(ConfigError, match="changed while FOLIO was being checked(.|\n)*Nothing was saved"):
+        setupops.connect(root, folio.url, "diku", "fx_other", FOLIO_TEST_PASSWORD)
+    raw = read_yaml(path)
+    assert raw["alerts"] == {"on": "never"} and raw["folio"]["username"] == "fx_reader"
+    assert ("folio-exchange/folio", "fx_other@diku") not in keyring
+
+
+def test_a_change_of_connection_with_nothing_changed_meanwhile_is_saved(tmp_path, folio, keyring):
+    root = tmp_path / "s"
+    setupops.connect(root, folio.url, "diku", "fx_reader", FOLIO_TEST_PASSWORD)
+    setupops.connect(root, folio.url, "diku", "fx_other", FOLIO_TEST_PASSWORD)
+    assert read_yaml(root / "site.yaml")["folio"]["username"] == "fx_other"
+    assert keyring[("folio-exchange/folio", "fx_other@diku")] == FOLIO_TEST_PASSWORD

@@ -190,6 +190,7 @@ def connect(root: Path, base_url: str, tenant: str, username: str, password: str
             raise ConfigError(problem)
     path = root / SITE_FILE
     raw: dict = {}
+    old = path.read_bytes() if path.is_file() else None     # to tell, after logging in, whether it changed
     if path.exists():
         try:
             raw = read_yaml(path)
@@ -220,13 +221,19 @@ def connect(root: Path, base_url: str, tenant: str, username: str, password: str
         client.connect()
     except (FxError, requests.RequestException) as exc:
         raise FxError(f"Could not log in: {exc}\nNothing was saved.") from None
-    if password:
-        credentials.store(credentials.FOLIO_SERVICE, account, password)
-    changed = not path.exists() or raw.get("folio") != folio
-    if changed:
-        raw["folio"] = folio
-        root.mkdir(parents=True, exist_ok=True)
-        write_settings(path, raw, SITE_HEADER)
+    changed = old is None or raw.get("folio") != folio
+    with _SAVE:
+        # Logging in takes seconds: an edit made meanwhile (the app saving alerts, a hand edit) must not be lost
+        # to the copy read before it. Checked first, so a refusal stores no password either.
+        if changed and (path.read_bytes() if path.is_file() else None) != old:
+            raise ConfigError("site.yaml changed while FOLIO was being checked (by hand, or in another window). "
+                              "Nothing was saved: open the connection again and make the change again.")
+        if password:
+            credentials.store(credentials.FOLIO_SERVICE, account, password)
+        if changed:
+            raw["folio"] = folio
+            root.mkdir(parents=True, exist_ok=True)
+            write_settings(path, raw, SITE_HEADER)
     site = load_site(root)
     if changed:
         _audit(site, None, f"site settings written {_from(via)}", {"file": SITE_FILE, "from": via})
