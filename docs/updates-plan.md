@@ -25,7 +25,7 @@ A library PC keeps whatever version was installed until someone runs the install
 1. The person hears within a day that a new version is out, and what changed.
 2. Installing takes one confirmation and no PowerShell, Python or Git.
 3. Nothing installs without the person's yes, and never while a run or an action is going.
-4. Only a release this project made can install: one signed with the project's own key. A download that fails any check is deleted and never run.
+4. Only a release this project made can install: one signed with the project's own key. A download that fails any check is deleted and never run. Today this holds for the in-app update only. `installer/install.ps1` checks no signature: it trusts GitHub, over https, for what it downloads, so a new install or a re-run of the installer gets whatever GitHub serves for `main` or the tag asked for.
 5. The scheduled task, Credential Manager entries, site folders and the tray keep working across an update.
 6. Nothing about the library is sent anywhere. The check is one anonymous request a day, and IT can turn it off.
 
@@ -186,7 +186,7 @@ How the release key is kept and used (4 Dec 2026). The private key only ever sit
 
 ## Risks
 
-- **A compromised release.** Someone who takes over the GitHub account could publish a release. The project's signature over `SHA256SUMS`, made with a key that never sits on GitHub, is the defense, from U1 on. SignPath's signature adds Windows' trust but not a tie to this project.
+- **A compromised release.** Someone who takes over the GitHub account could publish a release. The project's signature over `SHA256SUMS`, made with a key that never sits on GitHub, is the defense, from U1 on. SignPath's signature adds Windows' trust but not a tie to this project. The in-app update checks that signature now; `install.ps1` doesn't, so until it does, a taken-over account reaches every new install and every re-run of the installer.
 - **The release key.** Lost, no update can be published until a version with a new public key is installed by hand; stolen, it can sign a bad update. It's kept offline with a backup. [Signing a release](#signing-a-release) says how it's used and what to do if it's lost or stolen; who holds the backup is open question 6.
 - **SmartScreen and antivirus** may flag a new, unsigned installer. Signing (D6) and the one-folder build reduce it. Until then, the release notes say how to get past SmartScreen once.
 - **A run during an update.** The process check, the marker and the quiet minutes cover the scheduled task and the command line.

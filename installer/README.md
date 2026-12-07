@@ -32,6 +32,10 @@ You need a Windows 10 or 11 PC that can reach github.com and codeload.github.com
 3. Open the `installer` folder and double-click `install.cmd`. If Windows warns that the file came from the internet, choose **Run** (or **More info**, then **Run anyway**).
 4. Answer the questions. At the end the window stays open so you can read the summary; press a key to close it.
 
+### What the installer checks
+
+The installer doesn't check the project's signature. It downloads FOLIO-Exchange from GitHub over https and trusts what GitHub sends, so anyone who took over the project's GitHub account could change what a new install, or a run of the installer to update, gets. Only the update from inside the app (**Install X.Y.Z…** under Options) checks that a release was signed with the project's own key before installing it.
+
 ### For IT staff
 
 The same script runs without questions:
@@ -71,7 +75,7 @@ To add the app later, run the installer again if Qt couldn't be downloaded. If t
 
 Run the installer again and give the same install folder and site name. Run this way it installs the newest `main`. To install the release that Options names under Updates, open a command window in the installer's folder and run `install.cmd -Ref v0.3.0`, with that release's version. It replaces the program in `<install folder>\program` and keeps everything else: the site's settings, feeds, run history and cache, the passwords in Credential Manager, and the scheduled task, which still points at the same program. An install from before the installer added the desktop app gets the app now, and its shortcut replaces the launcher on the desktop.
 
-With the app, an update can also come from the app itself: when a signed release is out, Options offers **Install X.Y.Z…** under Updates, which updates the program folder in place ([how it works](../docs/updates-inplace.md)).
+With the app, an update can also come from the app itself: when a signed release is out, Options offers **Install X.Y.Z…** under Updates, which updates the program folder in place ([how it works](../docs/updates-inplace.md)). Unlike the installer, it checks the release's signature first (see [What the installer checks](#what-the-installer-checks)).
 
 Close the desktop app and the page's black window first, quit the tray (right-click the FOLIO-Exchange icon in the taskbar's notification area, then **Quit the tray**), and choose a time when no run is due. If FOLIO-Exchange is still running from that folder, the installer says so and asks before it goes on.
 

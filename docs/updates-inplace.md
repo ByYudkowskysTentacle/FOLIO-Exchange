@@ -4,7 +4,7 @@ _A route for in-app updates that needs neither the one-file installer (D5) nor W
 
 ## Why
 
-`install.ps1` builds a Python environment in `<install folder>\program` and installs FOLIO-Exchange into it from a GitHub zip. Run again, it updates in place, so the scheduled task's program path never changes. Every library install today is one of these. The plan's U1 and U2 wait on an Inno Setup installer and on Authenticode, which exist for Windows' benefit: SmartScreen, antivirus programs and Windows' own trust. If nothing downloaded is ever run as a program, none of that applies. What ties an update to this project is the project's own Ed25519 signature over `SHA256SUMS` (the plan's step 3), and that works now.
+`install.ps1` builds a Python environment in `<install folder>\program` and installs FOLIO-Exchange into it from a GitHub zip. Run again, it updates in place, so the scheduled task's program path never changes. Every library install today is one of these. The plan's U1 and U2 wait on an Inno Setup installer and on Authenticode, which exist for Windows' benefit: SmartScreen, antivirus programs and Windows' own trust. If nothing downloaded is ever run as a program, none of that applies. What ties an update to this project is the project's own Ed25519 signature over `SHA256SUMS` (the plan's step 3), and that works now. It ties only this route: `install.ps1` itself checks no signature and trusts GitHub over https for what it downloads, so a new install, or an update made by running the installer again, isn't checked against the project's key.
 
 ## How it works
 
