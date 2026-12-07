@@ -11,6 +11,7 @@ import json
 import logging
 import sqlite3
 import traceback
+import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -1077,12 +1078,29 @@ def release(site: Site, feed: Feed, run_dir: Path | None, *, force: bool = False
 
 
 # ------------------------------------------------------------- preview
+PREVIEW_CACHE = "preview-cache"          # data/preview-cache-<random>.sqlite, one per preview
+PREVIEW_CACHE_STALE = timedelta(hours=24)
+
+
+def _remove_stale_preview_caches(site: Site) -> None:
+    """Remove preview caches left by a preview that was ended part way (or the single preview-cache.sqlite of
+    older versions), once they are a day old: a preview running now is never that old. One still open (Windows
+    refuses to remove it) is left for next time."""
+    cutoff = datetime.now().timestamp() - PREVIEW_CACHE_STALE.total_seconds()
+    for p in site.cache_path.parent.glob(f"{PREVIEW_CACHE}*.sqlite*"):
+        try:
+            if p.stat().st_mtime < cutoff:
+                p.unlink()
+        except OSError:
+            pass
+
+
 def preview(site: Site, feed: Feed, instances: int = 10) -> RunResult:
     """Sample live data into a temporary cache and build PREVIEW_ files under out/<feed>/preview-…"""
     run_dir = _new_run_dir(site.out_dir / feed.name, "preview-")
-    temp = site.cache_path.with_name("preview-cache.sqlite")
-    for p in (temp, temp.with_name(temp.name + "-wal"), temp.with_name(temp.name + "-shm")):
-        p.unlink(missing_ok=True)
+    _remove_stale_preview_caches(site)
+    # A cache of its own, so two previews of one site at once never share (or remove) one file.
+    temp = site.cache_path.with_name(f"{PREVIEW_CACHE}-{uuid.uuid4().hex[:12]}.sqlite")
     report: dict = {"version": __version__, "feed": feed.name, "recipe": feed.recipe.id,
                     "recipe_version": feed.recipe.version_str, "trigger": "preview", "run_dir": str(run_dir),
                     "started": now_utc().isoformat()}

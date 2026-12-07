@@ -151,3 +151,36 @@ def test_two_outputs_whose_file_names_differ_only_in_case_are_refused(file_name,
     problems = [p for p in validate_recipe(data, "x") if "outputs.copy.file_name" in p]
     assert problems and "differ only in case, so they are the same file on Windows" in problems[0]
     assert "each output needs its own file name" in problems[0]
+
+
+# ------------------------------------------------------- 19: two previews of one site at once
+def test_two_previews_of_one_site_at_once_each_have_their_own_cache(site, monkeypatch):
+    import os
+    import time
+
+    from folio_exchange import runner
+    from folio_exchange.config import load_site
+    from folio_exchange.recipe import load_feeds
+    from folio_exchange.sync import Syncer
+
+    s = load_site(site)
+    feed = load_feeds(s)[0]
+    real = Syncer.sample
+    seen = {}
+
+    def sample(self, reads, instances):
+        if "inner" not in seen:                    # while the first preview's cache is open, a second preview runs
+            seen["inner"] = None
+            seen["inner"] = runner.preview(s, feed, 2)
+            seen["outer_left"] = self.cache.path.exists()
+        return real(self, reads, instances)
+
+    monkeypatch.setattr(Syncer, "sample", sample)
+    stale = site / "data" / "preview-cache.sqlite"            # left by an older version, days ago
+    stale.parent.mkdir(parents=True, exist_ok=True)
+    stale.write_bytes(b"")
+    os.utime(stale, (time.time() - 3 * 86400,) * 2)
+    outer = runner.preview(s, feed, 2)
+    assert seen["inner"].status == "preview" and outer.status == "preview", (seen["inner"].report, outer.report)
+    assert seen["outer_left"]                                 # the second preview never removed the first one's
+    assert not list((site / "data").glob("preview-cache*"))   # both cleaned up afterwards, and the stale one too

@@ -636,6 +636,8 @@ def due_feeds(site, feeds, now, hist) -> list[Feed]
 def release(site, feed, run_dir: Path | None, *, force=False, actor=None, confirm=None,
             expected: dict | None = None) -> RunResult
 def preview(site, feed, instances=10) -> RunResult  # temporary cache; PREVIEW_ files in out/<feed>/preview-…
+    # the cache is data/preview-cache-<random>.sqlite, one per preview, so two at once never collide; removed
+    # afterwards, and any preview cache over a day old (one a preview ended part way left) goes at the next preview
 def hold_reason(hist, feed, source: str | None = None) -> str | None   # source: folio_source(site)
 def upgrade_review(hist, feed) -> list[str]         # what `upgrade` found the new major changes (meta upgrade:<feed>)
 def overdue(site, feed, hist, now) -> str | None
