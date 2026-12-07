@@ -22,7 +22,6 @@ from .config import SITE_FILE, load_site, read_yaml
 from .errors import ConfigError, FxError
 from .history import History
 from .lock import RunLock
-from .wintools import system_tool
 
 log = logging.getLogger(__name__)
 
@@ -141,23 +140,16 @@ def _move_logs(handlers: list[logging.FileHandler], old: Path, new: Path) -> Non
         h.baseFilename = os.path.abspath(new / Path(h.baseFilename).resolve().relative_to(old))
 
 
-def _task_exists(name: str, run: Callable[..., Any]) -> bool:
-    """Whether the scheduled task ``name`` is registered. No console window: the desktop app has none of its
-    own, so Windows would flash one up for schtasks."""
-    try:
-        done = run([system_tool("schtasks"), "/Query", "/TN", name], capture_output=True, timeout=30,
-                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return done.returncode == 0
-
-
 def task_registered(root: Path, run: Callable[..., Any] | None = None) -> bool | None:
     """Whether this site's scheduled task is registered with the Windows Task Scheduler (None elsewhere, where
-    the hourly start is a crontab line FOLIO-Exchange cannot see). Asks schtasks, so it can take a moment."""
+    the hourly start is a crontab line FOLIO-Exchange cannot see). Asks schtasks, so it can take a moment.
+    Only a task that runs this folder counts: the task is named after the folder alone, so one of the same name
+    may run another site's folder of the same name (or name no folder), and that one isn't this site's."""
     if platform.system() != "Windows":
         return None
-    return _task_exists(schedule.task_name(Path(root)), run or subprocess.run)
+    root = Path(root).resolve()
+    exists, runs = schedule.registered_site(root, run or subprocess.run)
+    return exists and runs is not None and schedule.same_folder(runs, root)
 
 
 def _carry_alert_secrets(site_alerts: dict, old: str, new: str) -> tuple[list[str], list[tuple[str, str]]]:

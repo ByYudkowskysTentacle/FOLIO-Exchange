@@ -354,3 +354,29 @@ def test_a_keyring_refusal_after_the_rename_says_the_folder_was_renamed(site, tm
     note = next(n for n in res["notes"] if "couldn't be copied" in n)
     assert note.startswith("The folder was renamed") and "alert webhook address" in note
     assert "secret set webhook" in note and "hooks.example" not in " ".join(res["notes"])
+
+
+# ------------------------------------------------------------ whose scheduled task a site has
+def test_another_sites_task_of_the_same_name_is_not_this_sites(tmp_path, monkeypatch):
+    """Regression (left over from review 2): task_registered checked only that a task with the site's name
+    existed, so another site's task, in a folder of the same name elsewhere, read as registered for this one."""
+    import types
+
+    from folio_exchange import schedule
+
+    monkeypatch.setattr(siteops.platform, "system", lambda: "Windows")
+    here, there = (tmp_path / "a" / "Library").resolve(), (tmp_path / "b" / "Library").resolve()
+
+    def task_running(folder):
+        def run(args, **_k):
+            assert args[1:] == ["/Query", "/TN", "FOLIO-Exchange (Library)", "/XML"]
+            xml = schedule.windows_task_xml(folder, "folio-exchange.exe") if folder else "<Task></Task>"
+            return types.SimpleNamespace(returncode=0, stdout=xml.encode("utf-16"))
+        return run
+
+    assert siteops.task_registered(here, run=task_running(there)) is False
+    assert siteops.task_registered(here, run=task_running(None)) is False        # names no folder
+    assert siteops.task_registered(here, run=task_running(here)) is True
+    assert siteops.task_registered(here, run=lambda *a, **k: types.SimpleNamespace(returncode=1)) is False
+    monkeypatch.setattr(siteops.platform, "system", lambda: "Linux")
+    assert siteops.task_registered(here, run=task_running(here)) is None
