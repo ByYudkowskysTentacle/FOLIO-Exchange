@@ -599,7 +599,7 @@ def updates_folder() -> Path:
 
 def _prune(folder: Path, keep: set[str]) -> None:
     """Delete what an earlier update left: its download and its site copies. Called once a new download has
-    passed its checks, so there's always one way back."""
+    passed its checks and the sites have been copied again, so there's always one way back."""
     for p in folder.iterdir():
         if p.name in keep or not p.is_dir():
             continue
@@ -668,7 +668,6 @@ def prepare(tag: str, *, key: Any, install: dict | None = None, current: str = _
             archive = fetch_release(tag, folder, key=key, http=http if http is not None else download_session())
             done.append(f"Downloaded FOLIO-Exchange {version} and checked its signature.")
             stage_dirs.remove(folder)
-            _prune(updates, {version, f"from-{current}", HELPER})
 
             result["stage"] = "copy"
             copies = updates / f"from-{current}"
@@ -683,6 +682,7 @@ def prepare(tag: str, *, key: Any, install: dict | None = None, current: str = _
             done.extend(f"{s} wasn't copied, because there's no site there now." for s in got["skipped"])
             done.extend(f"{s} wasn't copied, because it can't be reached. It's only on the list of recent sites."
                         for s in got["unreachable"])
+            _prune(updates, {version, f"from-{current}", HELPER})     # only now that the new copies are there
 
             result["stage"] = "build"
             if new.exists():

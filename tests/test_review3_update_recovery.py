@@ -16,6 +16,7 @@ from test_selfupdate import (  # noqa: F401
     OLD,
     FakeGitHub,
     Runner,
+    a_site,
     fake_env,
     install,
     key,
@@ -73,3 +74,28 @@ def test_a_failed_rollback_names_the_folder_the_broken_version_went_to(install, 
     assert result["program"] == "none"
     assert f"FOLIO-Exchange {NEW}, which didn't pass its check, is in {root / 'program.failed'}." in result["done"]
     assert (root / "program.outgoing" / "VERSION").read_text(encoding="utf-8") == OLD
+
+
+# ------------------------------------------------------------------ 22b: older copies go only once new ones exist
+def test_older_site_copies_stay_when_this_update_cannot_copy_a_site(install, key, a_site):
+    """Regression: older downloads and site copies were deleted before the sites were copied again, so a copy that
+    failed left no copy at all. docs/updates-inplace.md: deleted only after a new set is ready."""
+    updates = updates_dir(install)
+    older = updates / "from-0.1.0" / "lakeside"
+    older.mkdir(parents=True)
+    (older / "site.yaml").write_text("kept", encoding="utf-8")
+    (updates / "0.1.0").mkdir()
+    (a_site / "data" / "history.sqlite").write_bytes(b"this is not a database at all" * 10)
+    result = run_prepare(install, key, FakeGitHub(release(key[0])), sites=[a_site])
+    assert result["stage"] == "copy" and result["ok"] is False
+    assert (older / "site.yaml").read_text(encoding="utf-8") == "kept"
+    assert (updates / "0.1.0").is_dir()
+
+
+def test_older_site_copies_go_once_the_new_ones_are_made(install, key, a_site):
+    updates = updates_dir(install)
+    (updates / "from-0.1.0").mkdir(parents=True)
+    result = run_prepare(install, key, FakeGitHub(release(key[0])), sites=[a_site])
+    assert result["ok"], result["reason"]
+    assert not (updates / "from-0.1.0").exists()
+    assert any((updates / f"from-{OLD}").iterdir())
