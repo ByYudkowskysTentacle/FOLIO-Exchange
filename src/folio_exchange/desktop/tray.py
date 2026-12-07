@@ -364,7 +364,7 @@ def run_tray(named: str | None, *, verbose: bool = False, console: bool = True) 
     qapp.setQuitOnLastWindowClosed(False)             # the tray has no window; quitting is in its menu
     theme.apply(qapp)
     collector = MainThreadCollector(qapp).start()
-    from .app import reporting_unexpected        # the window's hook, so an exception in a slot is shown, not lost
+    from .app import reporting_unexpected  # the window's hook, so an exception in a slot is shown, not lost
 
     try:
         with reporting_unexpected(str(places.local_dir() / "logs" / LOG_FILE), TRAY_RESTART):

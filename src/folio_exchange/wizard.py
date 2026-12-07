@@ -25,8 +25,7 @@ from .config import SITE_FILE, load_site, read_yaml, write_yaml
 from .errors import ConfigError, FxError
 from .history import History
 from .recipe import RecipeLibrary, load_feed
-from .setupops import FEED_HEADER, SITE_HEADER, STATUSES, note_type_list
-from .setupops import _drop_our_key
+from .setupops import FEED_HEADER, SITE_HEADER, STATUSES, _drop_our_key, note_type_list
 from .setupops import date_format_problem as _date_format_problem
 from .setupops import feed_name_problem as _feed_name_problem
 from .setupops import own_comments as _own_comments
