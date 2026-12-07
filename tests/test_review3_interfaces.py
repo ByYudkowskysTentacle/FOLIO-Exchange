@@ -403,3 +403,36 @@ def test_a_task_of_another_site_is_named_in_the_app_and_no_console_opens(qtbot, 
     click(qtbot, w.options.register_button)
     qtbot.waitUntil(lambda: not w.registering and "Couldn't check Task Scheduler" in
                     w.options.register_result.text(), timeout=LONG)
+
+
+# ------------------------------------------------------------------ 25: docs against code
+def _design() -> str:
+    from pathlib import Path
+
+    return (Path(__file__).parent.parent / "docs" / "design.md").read_text(encoding="utf-8")
+
+
+def test_design_lists_every_write_default_and_every_reserved_feed_name():
+    """Regression: design.md's site.yaml "with every default" left out writes.check_permissions, and its reserved
+    feed names left out folio-write."""
+    import yaml
+
+    from folio_exchange.config import SITE_DEFAULTS
+    from folio_exchange.recipe import RESERVED_FEED_NAMES
+
+    text = _design()
+    block = text[text.index("`site.yaml` with every default"):]
+    block = block[block.index("```yaml") + len("```yaml"):]
+    shown = yaml.safe_load(block[:block.index("```")])
+    assert shown["writes"] == SITE_DEFAULTS["writes"]
+    names = text[text.index("`feeds/<name>.yaml`; the feed's name"):]
+    names = names[:names.index(")")]
+    assert set(re.findall(r"`([a-z-]+)`", names)) == RESERVED_FEED_NAMES
+
+
+def test_the_example_site_file_doesnt_forbid_the_read_account_for_writing():
+    """A separate write account is recommended, not required (writes/account.py accepts folio.username)."""
+    from pathlib import Path
+
+    text = (Path(__file__).parent.parent / "examples" / "site.yaml").read_text(encoding="utf-8")
+    assert "never folio.username" not in text and "one of its own is recommended" in text

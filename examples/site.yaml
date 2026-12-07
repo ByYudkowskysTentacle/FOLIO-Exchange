@@ -50,7 +50,7 @@ recipe_sources: []                           # this site's own vendor recipe sou
 
 writes:                                      # the write module (`folio-exchange write`); feeds never use it
   enabled: false                             # off until you turn it on; see docs/writes.md
-  username: null                             # a FOLIO account made for writing, never folio.username
+  username: null                             # the FOLIO account that writes; one of its own is recommended
   secret: keyring                            # `folio-exchange secret set folio-write`; FOLIO_WRITE_PASSWORD wins
   max_per_second: 5                          # records changed a second
   preview_valid_hours: 24                    # how long a preview can be applied

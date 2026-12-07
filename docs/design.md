@@ -81,7 +81,8 @@ alerts:
   heartbeat: null                            # keyring | env:NAME – a monitor's ping URL, requested as
                                              # every run --due pass starts and ends (the URL is a secret)
 recipe_sources: []                           # vendor recipe sources beyond the bundled list (see Vendor sources)
-writes: {enabled: false, username: null, secret: keyring, max_per_second: 5, preview_valid_hours: 24}
+writes: {enabled: false, username: null, secret: keyring, max_per_second: 5, preview_valid_hours: 24,
+         check_permissions: true}
                                              # the write module, off (see The write module)
 ```
 
@@ -225,7 +226,7 @@ default_schedule: weekly         # used when the feed sets no schedule; else man
 
 ### The feed file (local settings)
 
-`feeds/<name>.yaml`; the feed's name is the file name without `.yaml` (lowercase letters, digits, hyphens; not `folio`, `smtp`, `webhook`, `heartbeat` or `all`). `examples/feeds/chq.yaml` is a commented example.
+`feeds/<name>.yaml`; the feed's name is the file name without `.yaml` (lowercase letters, digits, hyphens; not `folio`, `folio-write`, `smtp`, `webhook`, `heartbeat` or `all`). `examples/feeds/chq.yaml` is a commented example.
 
 ```yaml
 uses: chq-academic@^1.0          # required
