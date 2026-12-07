@@ -506,6 +506,14 @@ def build_environment(base_python: Path, archive: Path, target: Path, work: Path
 _ZIP_START = b"PK\x03\x04"
 
 
+def _zip_follows(data: bytes, pos: int) -> bool:
+    """Whether the zip starts at ``pos``, after any further line ends: pip 24.2 and older end the ``#!`` line
+    with ``\\n\\r\\n``, newer ones with ``\\r\\n`` or ``\\n``."""
+    while pos < len(data) and data[pos] in b"\r\n":
+        pos += 1
+    return data.startswith(_ZIP_START, pos)
+
+
 def _retarget(data: bytes, old: bytes, new: bytes, *, exe: bool) -> bytes | None:
     """``data`` with the old environment's path in its ``#!`` line changed to the new one, or None when it has
     no such line. A pip command on Windows is a small launcher, then that line, then a zip of the script; on
@@ -515,7 +523,7 @@ def _retarget(data: bytes, old: bytes, new: bytes, *, exe: bool) -> bytes | None
     if not exe:
         m = pattern.match(data)
     else:
-        m = next((m for m in reversed(list(pattern.finditer(data))) if data.startswith(_ZIP_START, m.end())), None)
+        m = next((m for m in reversed(list(pattern.finditer(data))) if _zip_follows(data, m.end())), None)
     if m is None:
         return None
     return data[:m.start(1)] + new + data[m.end(1):]
