@@ -474,6 +474,22 @@ def _has_qt(program: Path) -> bool:
     return any(program.glob("Lib/site-packages/PySide6*")) or any(program.glob("lib/python*/site-packages/PySide6*"))
 
 
+QT_IMPORT = "import PySide6.QtWidgets,PySide6.QtNetwork"      # what install.ps1 tests before it offers the app
+
+
+def qt_problem(run: Callable, env: Path) -> str | None:
+    """Why the desktop app's Qt doesn't load in ``env``'s Python, or None. Qt loads only in a Python it was built
+    for, and a ``--version`` that works says nothing about it."""
+    try:
+        r = swaphelper._run_quiet(run, [swaphelper.env_python(env), "-I", "-X", "utf8", "-c", QT_IMPORT],
+                                  cwd=Path(env).parent)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return f"its Python didn't start ({exc})"
+    if r.returncode != 0:
+        return f"the desktop app's Qt doesn't load in it ({swaphelper._last_line(r)})"
+    return None
+
+
 def _constraints(archive: Path, work: Path) -> Path | None:
     """The zip's own constraints.txt (the tested versions), as install.ps1 uses it."""
     with zipfile.ZipFile(archive) as z:
@@ -699,9 +715,12 @@ def prepare(tag: str, *, key: Any, install: dict | None = None, current: str = _
             work.mkdir()
             stage_dirs.append(new)
             build = builder or build_environment
-            build(Path(install["python"]), archive, new, work, desktop=_has_qt(program))
+            desktop = _has_qt(program)
+            build(Path(install["python"]), archive, new, work, desktop=desktop)
             result["stage"] = "check"
             problem = swaphelper.version_problem(run, new, version)
+            if not problem and desktop:                     # here a failure costs nothing; after the swap, a rollback
+                problem = qt_problem(run, new)
             if problem:
                 raise Stopped("check", f"FOLIO-Exchange {version} was built, but {problem}. Nothing was changed.")
             retarget_scripts(new, program)

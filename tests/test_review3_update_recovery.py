@@ -187,3 +187,40 @@ def test_a_start_swap_that_raises_still_starts_the_closed_windows_again(tmp_path
     assert res["reason"] == ("Something went wrong, so the update didn't start. Nothing was changed. The details "
                              "are in the log.")
     assert launched == [argv(startup.app_command(other))]
+
+
+# ------------------------------------------------------------------ 22d: Qt tested in program.new before the swap
+def with_qt(install) -> None:
+    (Path(install["program"]) / "Lib" / "site-packages" / "PySide6").mkdir()
+
+
+def test_a_new_program_whose_qt_does_not_load_is_never_swapped_in(install, key):
+    """Regression: only --version was checked, so a Qt that doesn't load was reported as "Updated". install.ps1
+    tests the import; prepare now does too, before the swap, where a failure costs nothing."""
+    with_qt(install)
+    run = Runner(no_qt={"program.new"})
+    result = run_prepare(install, key, FakeGitHub(release(key[0])), run=run)
+    assert result["ok"] is False and result["stage"] == "check"
+    assert result["reason"].startswith(f"FOLIO-Exchange {NEW} was built, but the desktop app's Qt doesn't load in "
+                                       "it (ImportError: DLL load failed")
+    assert result["reason"].endswith("Nothing was changed.")
+    root = Path(install["root"])
+    assert not (root / "program.new").exists()
+    assert (root / "program" / "VERSION").read_text(encoding="utf-8") == OLD
+    qt = [argv for argv in run.calls if argv[-2:] == ["-c", selfupdate.QT_IMPORT]]
+    assert qt == [[str(swaphelper.env_python(root / "program.new")), "-I", "-X", "utf8", "-c", selfupdate.QT_IMPORT]]
+
+
+def test_qt_is_tested_only_when_the_program_has_the_desktop_app(install, key):
+    run = Runner(no_qt={"program.new"})
+    assert run_prepare(install, key, FakeGitHub(release(key[0])), run=run)["ok"]
+    assert not any(argv[-2:] == ["-c", selfupdate.QT_IMPORT] for argv in run.calls)
+    with_qt(install)
+    assert run_prepare(install, key, FakeGitHub(release(key[0])), run=Runner())["ok"]
+
+
+def test_a_python_that_does_not_start_is_a_qt_problem(tmp_path):
+    def run(argv, **kw):
+        raise subprocess.TimeoutExpired(argv, kw["timeout"])
+
+    assert selfupdate.qt_problem(run, tmp_path / "program.new").startswith("its Python didn't start (")
