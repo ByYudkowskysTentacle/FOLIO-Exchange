@@ -297,7 +297,12 @@ def cmd_run(args) -> int:
     if new is not None and new.is_dir():
         print(f"{new} is not set up yet (no {SITE_FILE}), so nothing is due. Open the page to set it up.")
         return 0
-    site = _site(args)
+    try:
+        site = _site(args)
+    except FxError as exc:
+        if args.due:
+            _unloadable_pass(args, exc)
+        raise
     if not args.due:
         return _run(args, site)
     started = datetime.now(timezone.utc)
@@ -327,6 +332,32 @@ def cmd_run(args) -> int:
         except OSError as exc:
             log.warning("Could not note how this scheduled pass ended: %s", exc)
         notify.heartbeat(site.alerts, site.name)
+
+
+def default_site_dir(root: Path, kind: str) -> Path:
+    """A site's ``data`` or ``logs`` folder when its site.yaml doesn't load: the default place under the site."""
+    from .config import SITE_DEFAULTS
+
+    return root / SITE_DEFAULTS["paths"][kind]
+
+
+def _unloadable_pass(args, exc: FxError) -> None:
+    """A scheduled pass on a site whose site.yaml doesn't load (a hand edit broke it). Nothing can run and no
+    alert can be sent without the settings, so the failed pass is noted where `check`, the page and the app read
+    the last pass (last-pass.json in the default data folder), and the reason goes to the log there too."""
+    try:
+        root = find_site(args.site)
+    except FxError:
+        return                                 # no site folder at all: main says so
+    lock = default_site_dir(root, "data") / "run.lock"
+    started = datetime.now(timezone.utc)
+    try:
+        feedops.mark_pass_start(lock, started)
+        feedops.mark_pass_end(lock, started, f"{type(exc).__name__}: {exc}")
+    except OSError as err:
+        log.warning("Couldn't note this scheduled pass beside the run lock: %s", err)
+    log.error("The scheduled pass didn't run because %s doesn't load. No feed ran and no alert could be sent. "
+              "Fix the file; `folio-exchange check` shows the problem.", root / SITE_FILE)
 
 
 def _pass_failed(site: Site, exc: Exception, error: str, previous: dict) -> bool:
@@ -1165,6 +1196,19 @@ HANDLERS = {
 NO_SITE = {"init", "fields", "recipes", "app"}       # app sets up its own log, for the site it opens
 
 
+def _logs_dir(named: str | None) -> Path | None:
+    """The site's log folder; the default one under the site folder when site.yaml doesn't load, so a failure of
+    the hourly task (whose console output nobody sees) still reaches the log; None with no site folder."""
+    try:
+        root = find_site(named)
+    except FxError:
+        return None
+    try:
+        return load_site(root).logs_dir
+    except FxError:
+        return default_site_dir(root, "logs")
+
+
 def main(argv: list[str] | None = None) -> int:
     _utf8_console()
     parser = build_parser()
@@ -1179,13 +1223,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0                                 # the next hourly start catches up
         print(updating.UPDATING, file=sys.stderr)
         return 1
-    logs_dir = None
-    if args.command not in NO_SITE:
-        try:
-            logs_dir = load_site(find_site(args.site)).logs_dir
-        except FxError:
-            logs_dir = None
-    setup_logging(logs_dir, args.verbose)
+    setup_logging(_logs_dir(args.site) if args.command not in NO_SITE else None, args.verbose)
     try:
         return HANDLERS[args.command](args)
     except KeyboardInterrupt:

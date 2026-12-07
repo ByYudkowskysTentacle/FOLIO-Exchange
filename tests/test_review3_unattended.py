@@ -1,7 +1,6 @@
 """Third review, unattended runs (findings 4, 5 and 10): a cache that mixes two FOLIOs after a first sync failed
 part way, a scheduled pass ended during the sync with no trace, and a site.yaml that no longer loads."""
 import json
-import sqlite3
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -9,7 +8,7 @@ from sitekit import make_feed, write_yaml
 from test_fix_now import last_report
 
 from folio_exchange import client as client_mod
-from folio_exchange import feedops, notify, runner
+from folio_exchange import feedops, notify
 from folio_exchange.cache import Cache
 from folio_exchange.cli import main
 from folio_exchange.config import load_site, read_yaml
@@ -197,3 +196,28 @@ def test_a_pass_still_syncing_is_not_reported_as_lost(site, alerts, monkeypatch)
         due(site)
     restore()
     assert seen == ["running"] and stopped(alerts.texts()) == []
+
+
+# ------------------------------------------------------- 10: a site.yaml that no longer loads
+def test_a_site_yaml_that_no_longer_loads_still_leaves_a_trace(site):
+    good = (site / "site.yaml").read_text(encoding="utf-8")
+    (site / "site.yaml").write_text(good + "runs: [broken\n", encoding="utf-8")   # a hand edit gone wrong
+    assert due(site) == 1
+    logged = (site / "logs" / "folio-exchange.log").read_text(encoding="utf-8")
+    assert "layout is broken" in logged and "The scheduled pass didn't run" in logged
+    ended = json.loads((site / "data" / feedops.LAST_PASS).read_text(encoding="utf-8"))
+    assert ended["error"].startswith("ConfigError: ") and "layout is broken" in ended["error"]
+    (site / "site.yaml").write_text(good, encoding="utf-8")
+    s = load_site(site)
+    feeds, _errors = load_all(s, RecipeLibrary(s.recipe_dirs))
+    with History(s.history_path) as h:
+        task = feedops.task_status(h, feeds, datetime.now(timezone.utc), lock_path=s.lock_path)
+    assert task["state"] == "stale" and task.get("failing")            # what check and the page show
+    assert "the last pass ended with ConfigError" in task["text"]
+
+
+def test_a_site_yaml_that_no_longer_loads_logs_any_command(site):
+    (site / "site.yaml").write_text("folio: [broken\n", encoding="utf-8")
+    assert main(["-s", str(site), "check"]) == 1
+    assert "layout is broken" in (site / "logs" / "folio-exchange.log").read_text(encoding="utf-8")
+    assert not (site / "data" / feedops.LAST_PASS).exists()           # only a scheduled pass is noted there
