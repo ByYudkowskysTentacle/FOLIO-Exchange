@@ -27,7 +27,7 @@ from typing import Any
 
 import requests
 
-from . import credentials, delivery, notify, runner, schedule
+from . import credentials, delivery, notify, runner, schedule, siteops
 from .client import FolioClient, probe, tls_verify
 from .config import SITE_DEFAULTS, SITE_FILE, Site, load_site, merge, read_yaml, write_yaml
 from .dates import legacy_format_problem
@@ -79,6 +79,8 @@ def feed_name_problem(name: str) -> str | None:
         return "Use lowercase letters, digits and hyphens, e.g. chq."
     if name in RESERVED_FEED_NAMES:
         return f"{name!r} is reserved; choose another name."
+    if name.upper() in siteops.RESERVED:           # the feed's file would be feeds\aux.yaml: Windows' device
+        return f"Windows keeps {name!r} for itself; choose another name."
     return None
 
 

@@ -17,7 +17,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import credentials, schedule
+from . import credentials, schedule, swaphelper
 from .config import SITE_FILE, load_site, read_yaml
 from .errors import ConfigError, FxError
 from .history import History
@@ -27,6 +27,10 @@ from .wintools import system_tool
 log = logging.getLogger(__name__)
 
 RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+# The folders an in-app update makes beside the program folder and removes: a site folder there with one of these
+# names would be removed with them.
+UPDATE_FOLDERS = frozenset(n.lower() for n in (swaphelper.NEW, swaphelper.OUTGOING, swaphelper.PREVIOUS,
+                                                swaphelper.FAILED))
 BAD_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 MAX_NAME = 80
 BUSY = ("Windows would not rename the folder because a file in it is open: another FOLIO-Exchange window or "
@@ -51,6 +55,8 @@ def name_problem(name: str) -> str | None:
         return f"Windows keeps {name!r} for itself; choose another name."
     if any(c in name for c in "%^!&"):
         return "Leave out % ^ ! and &: Command Prompt treats them specially, which breaks the launcher and the task."
+    if name.lower() in UPDATE_FOLDERS:
+        return f"An update uses {name!r} for its own folder and would remove it; choose another name."
     return None
 
 

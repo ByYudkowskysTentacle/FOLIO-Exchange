@@ -11,7 +11,7 @@ import test_setup
 from sitekit import FOLIO_TEST_PASSWORD, make_feed
 
 from folio_exchange import client as client_mod
-from folio_exchange import credentials, delivery, setupops
+from folio_exchange import credentials, delivery, setupops, siteops
 from folio_exchange.client import FolioClient
 from folio_exchange.config import load_site, read_yaml, write_yaml
 from folio_exchange.errors import ConfigError, DeliveryError
@@ -302,3 +302,24 @@ def test_a_password_typed_into_delivery_secret_is_never_echoed_by_the_feed_setti
 def test_no_secret_source_carries_a_value_that_isnt_a_reference(service, setting):
     text = credentials.source(TYPED, service, "acct")
     assert TYPED not in text and setting in text and text.startswith("NOT FOUND")
+
+
+# ------------------------------------------------------------ 18: names Windows or an update would trip on
+@pytest.mark.parametrize("name", ["aux", "con", "nul", "prn", "com1", "lpt9"])
+def test_a_feed_named_like_a_windows_device_is_refused(site, name):
+    """Regression (review 3, finding 18): feeds named aux, con, nul or com1 passed validation and ended in an HTTP
+    500 with a full path, or "already a feed"."""
+    assert "Windows keeps" in setupops.feed_name_problem(name)
+    s = load_site(site)
+    with pytest.raises(ConfigError, match="Windows keeps"):
+        setupops.add_feed(s, RecipeLibrary(s.recipe_dirs), name, "chq-academic@^1.0")
+    assert setupops.feed_name_problem("aux-2") is None and setupops.feed_name_problem("com10") is None
+
+
+@pytest.mark.parametrize("name", ["program.previous", "program.new", "program.outgoing", "program.failed",
+                                  "Program.Previous", "PROGRAM.NEW"])
+def test_a_site_folder_named_like_an_update_folder_is_refused(name):
+    """Regression (review 3, finding 18): a site folder called program.previous (and the like) beside the program
+    folder is removed by an in-app update, yet name_problem allowed the name."""
+    assert "update" in siteops.name_problem(name)
+    assert siteops.name_problem("program.notes") is None and siteops.name_problem("program") is None
