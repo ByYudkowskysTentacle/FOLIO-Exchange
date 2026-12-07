@@ -159,3 +159,59 @@ def test_a_read_that_fails_unexpectedly_logs_its_traceback_at_warning(qtbot, cap
     warned = [r for r in caplog.records if r.levelno == logging.WARNING]
     assert len(warned) == 1 and warned[0].exc_info and warned[0].exc_info[0] is TypeError
     assert any(r.levelno == logging.DEBUG and r.exc_info and r.exc_info[0] is FxError for r in caplog.records)
+
+
+# ------------------------------------------------------------------ 23: the exception hook from the first dialog
+@needs_qt
+def test_the_site_picker_runs_with_the_exception_hook(qapp, monkeypatch):
+    """Regression: the hook was installed only once the window opened, so an exception in a slot of the site
+    picker was lost (pythonw has no console)."""
+    import sys
+
+    from folio_exchange.desktop import app as desktop_app
+
+    seen = []
+    monkeypatch.setattr(desktop_app, "setup_logging", lambda *a, **kw: None)
+    monkeypatch.setattr(desktop_app.theme, "apply", lambda qapp: None)
+    monkeypatch.setattr(desktop_app, "site_from",
+                        lambda named: seen.append((sys.excepthook, desktop_app._log_where)) and None)
+    before = sys.excepthook
+    assert desktop_app.run(None, console=True) == 0                  # the picker was closed
+    assert seen == [(desktop_app.report_unexpected, None)]            # no site log yet, so none is named
+    assert sys.excepthook is before
+
+
+@needs_qt
+def test_an_unexpected_error_before_a_site_log_names_no_log(qapp, monkeypatch):
+    from folio_exchange.desktop import app as desktop_app
+
+    shown = []
+    monkeypatch.setattr(desktop_app, "alert", lambda parent, message, icon=None: shown.append(message))
+    for where in (None, desktop_app.SITE_LOG):
+        with desktop_app.reporting_unexpected(where):
+            try:
+                raise ValueError("boom")
+            except ValueError as exc:
+                desktop_app.report_unexpected(type(exc), exc, exc.__traceback__)
+    assert shown[0] == ("Something went wrong: ValueError: boom\n\nIf the window stops working properly, close it "
+                        "and start it again.")
+    assert "The details are in the site's logs/folio-exchange.log. If the window" in shown[1]
+
+
+@needs_qt
+def test_the_tray_runs_with_the_exception_hook(quiet_tray_start, monkeypatch):
+    """Regression: the tray ran with no hook at all, so an exception in one of its slots was lost."""
+    import sys
+
+    from folio_exchange.desktop import app as desktop_app
+    from folio_exchange.desktop import tray
+
+    seen = []
+    monkeypatch.setattr(tray, "_run_tray", lambda *a: seen.append((sys.excepthook, desktop_app._log_where,
+                                                                   desktop_app._restart)) or 0)
+    before = sys.excepthook
+    assert tray.run_tray(None) == 0
+    (hook, where, restart), = seen
+    assert hook is desktop_app.report_unexpected and sys.excepthook is before
+    assert where == str(places.local_dir() / "logs" / "folio-exchange.log")
+    assert restart == "If the tray stops working properly, quit it and start it again."

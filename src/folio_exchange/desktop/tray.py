@@ -32,7 +32,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 from .. import updates
 from ..config import find_site
 from ..errors import FxError
-from ..logsetup import setup_logging
+from ..logsetup import LOG_FILE, setup_logging
 from . import installing, places, single, startup, theme, watch
 from .worker import MainThreadCollector, Reader
 
@@ -49,6 +49,7 @@ NO_TRAY = ("This computer has no system tray that FOLIO-Exchange can use, so it 
 BUSY = ("The FOLIO-Exchange tray seems to be running already, but it isn't responding. End it in Task Manager, then "
         "start it again.")
 ELSEWHERE = "The FOLIO-Exchange tray is already running in another of your Windows sessions."
+TRAY_RESTART = "If the tray stops working properly, quit it and start it again."
 NO_SITES = ("No site is watched from the tray yet. Open a site, go to Options and turn on Watch this site from the "
             "tray.")
 
@@ -363,8 +364,11 @@ def run_tray(named: str | None, *, verbose: bool = False, console: bool = True) 
     qapp.setQuitOnLastWindowClosed(False)             # the tray has no window; quitting is in its menu
     theme.apply(qapp)
     collector = MainThreadCollector(qapp).start()
+    from .app import reporting_unexpected        # the window's hook, so an exception in a slot is shown, not lost
+
     try:
-        return _run_tray(qapp, named, verbose, console)
+        with reporting_unexpected(str(places.local_dir() / "logs" / LOG_FILE), TRAY_RESTART):
+            return _run_tray(qapp, named, verbose, console)
     except Exception as exc:  # noqa: BLE001 - started at sign-in with no console: say it, and log it
         log.exception("The FOLIO-Exchange tray could not start")
         fail(f"The FOLIO-Exchange tray couldn't start: {type(exc).__name__}: {exc}", console)
