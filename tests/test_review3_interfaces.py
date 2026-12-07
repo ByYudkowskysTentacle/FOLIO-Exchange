@@ -426,7 +426,7 @@ def test_design_lists_every_write_default_and_every_reserved_feed_name():
     shown = yaml.safe_load(block[:block.index("```")])
     assert shown["writes"] == SITE_DEFAULTS["writes"]
     names = text[text.index("`feeds/<name>.yaml`; the feed's name"):]
-    names = names[:names.index(")")]
+    names = names[:names.index(")")].split(", and not a name Windows keeps")[0]     # device names follow the list
     assert set(re.findall(r"`([a-z-]+)`", names)) == RESERVED_FEED_NAMES
 
 
