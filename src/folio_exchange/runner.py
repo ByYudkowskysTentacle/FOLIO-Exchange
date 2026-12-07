@@ -251,13 +251,22 @@ def resend_alerts(site: Site, hist: History) -> int:
 
 def start_pass(site: Site, hist: History) -> None:
     """What every pass does first, with the run lock held: send the alerts that could not be sent before, and
-    mark runs left 'running' by a process that stopped as failed (with an alert)."""
+    mark runs left 'running' by a process that stopped as failed (with one alert). ``run_many`` starts each
+    feed's run before the sync, so a pass ended during a long sync (Task Scheduler's 12-hour limit, a power cut)
+    is found here too, and its runs count as the slot's attempts."""
     resend_alerts(site, hist)
-    stale = hist.fail_stale()
-    if stale:
-        log.warning("%d earlier run(s) never finished; marked as failed", stale)
-        alert(site, None, "failed", f"{stale} earlier run(s) stopped without finishing and were marked "
-                                    "failed. Check logs/folio-exchange.log.")
+    stale = hist.stale_runs()
+    if not hist.fail_stale() or not stale:
+        return
+    names = sorted({r["feed"] for r in stale})
+    first = _local(min(r["started"] for r in stale))
+    log.warning("The run(s) of %s that started %s never finished; marked failed", ", ".join(names), first)
+    what = f"The run of {names[0]}" if len(names) == 1 else f"The runs of {', '.join(names)}"
+    alert(site, None, "failed",
+          f"{what} that started {first} stopped without finishing. Task Scheduler may have ended it after 12 hours, "
+          f"or the computer restarted. {'It was' if len(names) == 1 else 'They were'} marked failed. If this keeps "
+          "happening during a first full download, run `folio-exchange sync` by hand once. See "
+          "logs/folio-exchange.log for details.")
 
 
 def repeat_failure(site: Site, feed: Feed, status: str, trigger: str | None, error: str | None,
@@ -423,16 +432,21 @@ def delivery_clash(site: Site, feed: Feed) -> str | None:
 
 # ------------------------------------------------------------------ runs
 def run_feed(site: Site, feed: Feed, opts: RunOptions, *, hist: History,
-             sync_report: dict | None = None) -> RunResult:
-    """One feed, with the site lock already held by the caller (see run_many)."""
+             sync_report: dict | None = None, run_id: int | None = None) -> RunResult:
+    """One feed, with the site lock already held by the caller (see run_many). ``run_id``: the feed's run,
+    already started (before the sync), which this one finishes."""
     out_base = site.out_dir / feed.name
     run_dir = _new_run_dir(out_base, hist=hist)
     dest = delivery.destination_key(feed.delivery)
-    # what the alerts compare with: never a preview, whose warnings come from a sample
-    previous = next((r for r in hist.runs(feed.name, 100) if r.get("status") != "preview"), None)
+    # what the alerts compare with: never a preview, whose warnings come from a sample, nor this run itself
+    previous = next((r for r in hist.runs(feed.name, 100) if r.get("status") != "preview" and r["id"] != run_id),
+                    None)
     source = folio_source(site)
-    run_id = hist.start_run(feed.name, feed.recipe.id, feed.recipe.version_str, opts.trigger, run_dir, dest,
-                            folio_source=source)
+    if run_id is None:
+        run_id = hist.start_run(feed.name, feed.recipe.id, feed.recipe.version_str, opts.trigger, run_dir, dest,
+                                folio_source=source)
+    else:
+        hist.set_run_dir(run_id, run_dir, folio_source=source)
     report: dict = {
         "version": __version__, "feed": feed.name, "recipe": feed.recipe.id,
         "recipe_version": feed.recipe.version_str, "trigger": opts.trigger, "started": now_utc().isoformat(),
@@ -742,24 +756,27 @@ def run_many(site: Site, feeds: list[Feed], opts: RunOptions, *, all_feeds: list
         if not feeds:
             return results
         sync_report = None
+        started: dict[str, int] = {}
         if not opts.skip_sync:
             reads = reads_to_sync(all_feeds or feeds) | reads_to_sync([dataclasses.replace(f, enabled=True)
                                                                          for f in feeds])
+            before = {f.name: next((r for r in hist.runs(f.name, 100) if r.get("status") != "preview"), None)
+                      for f in feeds}
+            # Each feed's run starts before the sync, which can take hours: a pass ended during it leaves these
+            # rows 'running', and the next pass's start_pass fails them, alerts, and counts the attempts.
+            started = {f.name: hist.start_run(f.name, f.recipe.id, f.recipe.version_str, opts.trigger, None,
+                                              delivery.destination_key(f.delivery)) for f in feeds}
             try:
                 sync_report = sync(site, reads, opts.full)
             except Exception as exc:  # noqa: BLE001 - every feed fails the same way; report it once per feed
                 err = str(exc) if isinstance(exc, FxError) else f"{type(exc).__name__}: {exc}"
                 log.error("Sync failed: %s", err)
-                before = {f.name: next((r for r in hist.runs(f.name, 100) if r.get("status") != "preview"), None)
-                          for f in feeds}
                 for f in feeds:
-                    run_id = hist.start_run(f.name, f.recipe.id, f.recipe.version_str, opts.trigger, None,
-                                            delivery.destination_key(f.delivery))
                     rep = {"error": f"Sync failed: {err}", "status": "failed",
                            "next": "Fix the problem above, then run: folio-exchange check"}
                     if isinstance(exc, LoginFailed):
                         rep["no_retry"] = True
-                    hist.finish_run(run_id, "failed", error=f"Sync failed: {err}", report=rep)
+                    hist.finish_run(started[f.name], "failed", error=f"Sync failed: {err}", report=rep)
                     results.append(RunResult(f.name, "failed", 1, None, rep))
                 advice = ("Run `folio-exchange check` to test the connection." if isinstance(exc, FolioError)
                           else "See logs/folio-exchange.log for details.")
@@ -771,7 +788,7 @@ def run_many(site: Site, feeds: list[Feed], opts: RunOptions, *, all_feeds: list
                           f"Could not update the cache from FOLIO, so no feed ran.\n{err}\n{advice}")
                 return results
         for f in feeds:
-            results.append(run_feed(site, f, opts, hist=hist, sync_report=sync_report))
+            results.append(run_feed(site, f, opts, hist=hist, sync_report=sync_report, run_id=started.get(f.name)))
     return results
 
 

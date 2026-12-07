@@ -349,7 +349,8 @@ def _lock_busy(site: Site, exc: LockBusy, feeds: list[Feed]) -> int:
     """A scheduled pass found the site's lock taken: skip this hour. When one run (a manual run or a release
     that stalled, a stuck process) has held it for hours while some feed is due, alert once for that run. A
     scheduled pass that stalls never meets this (Task Scheduler starts no second one): `check` and the page say
-    it is stuck, the heartbeat stops, and once the task's 12-hour limit ends it the next pass reports it."""
+    it is stuck, the heartbeat stops, and once the task's 12-hour limit ends it the next pass reports it
+    (``runner.start_pass``: its runs were started before the sync, so even one ended during the sync is found)."""
     log.info("%s Skipping this hour; the next start will catch up.", exc)
     since = feedops.run_started(site.lock_path)
     now = datetime.now(timezone.utc)
