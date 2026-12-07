@@ -458,5 +458,5 @@ def test_rewrite_key_keeps_the_comment_on_the_line(tmp_path, before, after):
     rewrite_key(path, "enabled", "false")
     expected = f"# the feed\nuses: chq-academic@^1.0\n{after}schedule: weekly\n"
     if before.startswith("enabled_too"):
-        expected = f"# the feed\nuses: chq-academic@^1.0\nenabled_too: true\nschedule: weekly\nenabled: false\n"
+        expected = "# the feed\nuses: chq-academic@^1.0\nenabled_too: true\nschedule: weekly\nenabled: false\n"
     assert path.read_text(encoding="utf-8") == expected
