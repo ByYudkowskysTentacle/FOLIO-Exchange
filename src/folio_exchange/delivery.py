@@ -304,6 +304,34 @@ def check_delivery(d: dict) -> list[str] | None:
     return names
 
 
+def _unsupported(exc: OSError) -> bool:
+    """Whether the server answered that it doesn't have the posix-rename extension (SSH_FX_OP_UNSUPPORTED, which
+    paramiko raises as an OSError with no errno and the server's text), as against a rename that failed."""
+    text = str(exc).lower()
+    return exc.errno is None and any(w in text for w in ("unsupported", "not supported", "not implemented"))
+
+
+def _rename_into_place(sftp, tmp: str, final: str) -> None:
+    """Rename ``tmp`` over ``final``. Only a server without posix-rename gets a plain rename, and only when that
+    fails (the vendor's file is there: plain SFTP rename won't overwrite) is the vendor's file removed first."""
+    try:
+        sftp.posix_rename(tmp, final)
+        return
+    except OSError as exc:
+        if not _unsupported(exc):
+            raise
+    try:
+        sftp.rename(tmp, final)
+        return
+    except OSError:
+        pass
+    try:
+        sftp.remove(final)
+    except OSError:
+        pass
+    sftp.rename(tmp, final)
+
+
 def _deliver_sftp(files: list[Path], d: dict, sent: list[str], touched: list[str]) -> list[str]:
     """Upload ``files``. ``touched`` gets each file name once the vendor's copy may have changed (a direct
     upload started, or a staged rename); ``sent`` gets each destination once it is complete."""
@@ -349,16 +377,17 @@ def _deliver_sftp(files: list[Path], d: dict, sent: list[str], touched: list[str
                 pass
             raise
         # Phase 2: all uploads succeeded; rename them into place.
-        for tmp, final, name in staged:
+        for i, (tmp, final, name) in enumerate(staged):
             touched.append(name)
             try:
-                sftp.posix_rename(tmp, final)
-            except OSError:  # server without posix-rename extension
+                _rename_into_place(sftp, tmp, final)
+            except Exception as exc:
+                # The .part files not yet renamed stay on the server; say which, as phase 1 does.
                 try:
-                    sftp.remove(final)
-                except OSError:
+                    exc.fx_leftovers = [s[0].rsplit("/", 1)[-1] for s in staged[i:]]
+                except AttributeError:
                     pass
-                sftp.rename(tmp, final)
+                raise
             sent.append(_where(d, name))
         sftp.close()
     finally:
@@ -427,9 +456,12 @@ def deliver(files: list[Path], delivery: dict, feed_name: str) -> list[str]:
                      + ", ".join(left))
             raise FxError(f"Delivery failed ({reason}). {where}. {again}") from exc
         done = ", ".join(s.rsplit("/", 1)[-1] for s in sent) or "none complete"
+        left = getattr(exc, "fx_leftovers", None)
+        parts = (" These temporary files weren't renamed and may remain there: " + ", ".join(left) + "."
+                 if left else "")
         raise DeliveryError(
             f"Delivery stopped part way ({reason}). Files already at the vendor: {done}; {touched[-1]} may be "
-            f"incomplete, so the vendor may hold a mixed or partial set. {again}", sent,
+            f"incomplete, so the vendor may hold a mixed or partial set.{parts} {again}", sent,
         ) from exc
 
 

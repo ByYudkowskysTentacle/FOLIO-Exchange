@@ -1,13 +1,17 @@
 """Third review round, minor findings: the client's clock and login, staged uploads, the connection save, secrets in
 messages, names Windows or an update would trip on, a rename's keyring step, and whose scheduled task a site has."""
+import errno
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
+from unittest import mock
 
 import pytest
 import requests
 
 from folio_exchange import client as client_mod
+from folio_exchange import delivery
 from folio_exchange.client import FolioClient
+from folio_exchange.errors import DeliveryError
 
 
 # ------------------------------------------------------------ a fake FOLIO session for the client's own tests
@@ -132,3 +136,108 @@ def test_an_accepted_login_with_an_empty_body_still_works():
     c = fake_client(session)
     c.connect()
     assert c.session.headers["x-okapi-token"] == "tok"
+
+
+# ------------------------------------------------------------ 15: staged uploads that fail while renaming
+PIN = {"host": "h", "username": "u", "host_key_fingerprint": "SHA256:x", "transport": "sftp", "remote_dir": "/in",
+       "secret": "env:SFTP_PW"}
+
+
+@pytest.fixture
+def three(tmp_path, monkeypatch):
+    monkeypatch.setenv("SFTP_PW", "pw")
+    files = []
+    for name in ("a.mrc", "b.psv", "c.psv"):
+        (tmp_path / name).write_text(name)
+        files.append(tmp_path / name)
+    return files
+
+
+def _deliver(files, side_effect, rename=None):
+    with mock.patch("paramiko.SSHClient") as ssh:
+        sftp = ssh.return_value.open_sftp.return_value
+        sftp.posix_rename.side_effect = side_effect
+        if rename is not None:
+            sftp.rename.side_effect = rename
+        try:
+            return delivery.deliver(files, PIN, "chq"), sftp
+        except Exception as exc:  # noqa: BLE001 - the test looks at it
+            return exc, sftp
+
+
+def test_a_rename_that_fails_part_way_names_the_part_files_and_removes_nothing(three):
+    """Regression (review 3, finding 15): any OSError from posix_rename was taken as "not supported", so the
+    vendor's current file was removed before a rename that could still fail, and the unrenamed .part files went
+    unnamed."""
+    err, sftp = _deliver(three, [None, OSError(errno.EACCES, "Permission denied"), None])
+    assert isinstance(err, DeliveryError)
+    assert err.sent == ["sftp://u@h:22//in/a.mrc"]
+    assert not sftp.remove.called and not sftp.rename.called
+    assert "b.psv.part, c.psv.part" in str(err) and "a.mrc.part" not in str(err)
+
+
+def test_a_generic_rename_failure_is_not_taken_for_a_missing_extension(three):
+    err, sftp = _deliver(three, OSError("Failure"))
+    assert isinstance(err, DeliveryError) and err.sent == []
+    assert not sftp.remove.called and not sftp.rename.called
+    assert "a.mrc.part, b.psv.part, c.psv.part" in str(err)
+
+
+def test_a_server_without_posix_rename_renames_without_removing_first_when_it_can(three):
+    sent, sftp = _deliver(three, OSError("Operation unsupported"))
+    assert len(sent) == 3
+    assert sftp.rename.call_args_list == [mock.call("/in/a.mrc.part", "/in/a.mrc"),
+                                          mock.call("/in/b.psv.part", "/in/b.psv"),
+                                          mock.call("/in/c.psv.part", "/in/c.psv")]
+    assert not sftp.remove.called
+
+
+def test_a_server_without_posix_rename_replaces_the_vendors_file_only_then(three):
+    sent, sftp = _deliver(three, OSError("Operation unsupported"), rename=[OSError("Failure"), None] * 3)
+    assert len(sent) == 3
+    assert sftp.remove.call_args_list == [mock.call("/in/a.mrc"), mock.call("/in/b.psv"), mock.call("/in/c.psv")]
+
+
+def test_the_known_hosts_login_rejects_any_unknown_server(tmp_path, monkeypatch):
+    """The login path for a feed with no pinned fingerprint (no test covered it): only keys in known_hosts are
+    accepted; an unknown server is refused by paramiko's RejectPolicy, never added."""
+    import paramiko
+
+    monkeypatch.setenv("SFTP_PW", "pw")
+    kh = tmp_path / "known_hosts"
+    kh.write_text("h ssh-ed25519 AAAA\n")
+    d = {k: v for k, v in PIN.items() if k != "host_key_fingerprint"}
+    with mock.patch("paramiko.SSHClient") as ssh:
+        delivery.check_delivery({**d, "known_hosts": str(kh)})
+        client = ssh.return_value
+        client.load_host_keys.assert_called_once_with(str(kh))
+        (policy,), _ = client.set_missing_host_key_policy.call_args
+        assert isinstance(policy, paramiko.RejectPolicy)
+        assert client.connect.call_args.kwargs["hostname"] == "h"
+        assert client.connect.call_args.kwargs["look_for_keys"] is False
+
+        ssh.reset_mock()
+        delivery.check_delivery({**d, "known_hosts": str(tmp_path / "missing")})
+        assert not ssh.return_value.load_host_keys.called
+        (policy,), _ = ssh.return_value.set_missing_host_key_policy.call_args
+        assert isinstance(policy, paramiko.RejectPolicy)
+
+
+def test_the_known_hosts_login_refuses_a_server_it_does_not_know(tmp_path, monkeypatch):
+    """With a real paramiko client: RejectPolicy turns down a host key not in known_hosts before logging in."""
+    import paramiko
+
+    monkeypatch.setenv("SFTP_PW", "pw")
+    d = {k: v for k, v in PIN.items() if k != "host_key_fingerprint"}
+    seen = {}
+
+    def connect(self, **login):
+        seen["policy"] = self._policy             # what paramiko's connect asks about a key it doesn't know
+        self._transport = mock.Mock()             # for the policy's log line
+        key = mock.Mock(get_name=lambda: "ssh-ed25519", get_fingerprint=lambda: b"\x01" * 16)
+        self._policy.missing_host_key(self, login["hostname"], key)
+
+    monkeypatch.setattr(paramiko.SSHClient, "connect", connect)
+    with pytest.raises(paramiko.SSHException, match="not found in known_hosts"):
+        delivery.check_delivery({**d, "known_hosts": str(tmp_path / "missing")})
+    assert isinstance(seen["policy"], paramiko.RejectPolicy)
