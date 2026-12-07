@@ -104,3 +104,34 @@ def test_bibs_with_items_left_out_of_their_marc_record_are_warned_about():
     assert marc_warnings(Site(), rep) == [
         "1 bibs had more items than fit in one MARC record, so some items were left out of it (for example in7). "
         "Every item is still in the other files."]
+
+
+# ------------------------------------------------------- 14: line breaks in item text other than call numbers
+def test_line_breaks_in_any_item_text_become_spaces():
+    from folio_exchange.fields import Ref, RowBuilder
+
+    rb = RowBuilder(Ref(**{k: {} for k in Ref.__dataclass_fields__}), {"timezone": "UTC"}, None)
+    row = rb.build({"id": "i1", "hrid": "it1", "effectiveCallNumberComponents": {"callNumber": "QA76"},
+                    "volume": "v.\n2", "enumeration": "no. 3\r\n", "chronology": "1999\n2000", "copyNumber": "2\n",
+                    "itemIdentifier": "OLD\n21", "numberOfPieces": "2 \n discs"}, {}, {}, {})
+    assert (row["volume"], row["enumeration"], row["chronology"], row["copy_number"]) == ("v. 2", "no. 3",
+                                                                                          "1999 2000", "2")
+    assert row["item_identifier"] == "OLD 21" and row["number_of_pieces"] == "2 discs"
+    assert row["call_number_full"] == "QA76 v. 2 no. 3 1999 2000 c.2"
+
+
+def test_the_item_file_has_one_line_per_item_whatever_the_item_text(site, folio):
+    import csv
+
+    items = {i["barcode"]: i for i in folio.data["items"]}
+    items["B0001"].update(copyNumber="1\n", numberOfPieces="2\n")
+    items["B0002"].update(volume="v.\n2", enumeration="no.\r\n3", chronology="1999\n2000")
+    assert main(["-s", str(site), "run", "chq", "--no-deliver"]) == 0
+    run = sorted(p for p in (site / "out" / "chq").iterdir() if p.is_dir() and p.name[:1].isdigit())[-1]
+    psv = next(run.glob("*.psv"))
+    with open(psv, newline="", encoding="utf-8") as fh:
+        rows = {r["Barcode"]: r for r in csv.DictReader(fh, delimiter="|")}
+    assert (rows["B0002"]["Volume"], rows["B0002"]["Enumeration"], rows["B0002"]["Chronology"]) == (
+        "v. 2", "no. 3", "1999 2000")
+    assert rows["B0001"]["Copy_number"] == "1" and rows["B0001"]["Number_of_pieces"] == "2"
+    assert len(psv.read_text(encoding="utf-8").splitlines()) == len(rows) + 1    # header plus a line per item
