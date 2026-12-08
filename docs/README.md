@@ -50,8 +50,8 @@
 - **The page, the app** – the local browser page (`folio-exchange ui`) and the desktop app (`folio-exchange-app`) that is to replace it.
 - **collectionHQ (cHQ)** – a collection-analysis service for libraries, and the first vendor FOLIO-Exchange sends files to.
 - **cHQ FOLIO Exchange Recipe** – the repository that holds the collectionHQ Academic recipe and its setup guide. It was called FOLIOHQ until 28 October 2026.
-- **The legacy tool** – folio-chq-extract, the original collectionHQ-only tool (phase 0), now in the `legacy/` folder of cHQ FOLIO Exchange Recipe as a fallback.
-- **Byte parity** – the recipe and the legacy tool write identical files from the same data, which that repository's CI checks.
+- **The legacy tool** – folio-chq-extract, the original collectionHQ-only tool (phase 0), retired on 8 Dec 2026. It was the fallback until FOLIO-Exchange's first delivery, and stays in the `legacy/` folder of cHQ FOLIO Exchange Recipe until it's removed.
+- **Byte parity** – the recipe and the legacy tool writing identical files from the same data, which that repository's CI checked while the tool was kept.
 - **Eureka, Okapi** – FOLIO's newer and older platforms. FOLIO-Exchange targets Eureka; Okapi works only where the same code covers both.
 - **Kong** – the API gateway in front of Eureka-based FOLIO. Its address is the FOLIO API address FOLIO-Exchange connects to.
 - **SRS** – Source Record Storage, where FOLIO keeps MARC records.

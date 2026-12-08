@@ -25,13 +25,7 @@ The editable spec is a Claude Docs document owned by the maintainer: https://cla
 
 [cHQ FOLIO Exchange Recipe](https://github.com/ByYudkowskysTentacle/cHQ-FOLIO-Exchange-Recipe) (called FOLIOHQ until 28 Oct 2026) is the home of the collectionHQ Academic recipe and its setup guide. Its `recipes/chq-academic/` is the source of the bundled `src/folio_exchange/recipes/chq-academic/`: change the recipe there first, then copy the folder here unchanged (its tests fail when the two differ). Its `docs/setup.md` and `docs/layout.md` are the collectionHQ documentation; keep commands and behaviour they describe in step with this code.
 
-Its original tool, `folio-chq-extract` (phase 0, the reference implementation), now lives in its `legacy/` folder as a fallback until the first real delivery from FOLIO-Exchange. Its CI checks that the recipe here writes byte-identical files to it. Reuse its tested pieces rather than rewriting them:
-- the client (login, retries, keyset paging)
-- sync and cache (deltas, deletion detection)
-- the field registry
-- the MARC and delimited builders
-- delivery (pinned-key SFTP, staged or direct upload)
-- credentials (environment or OS keyring)
+Its original tool, `folio-chq-extract` (phase 0), was retired on 8 Dec 2026, after FOLIO-Exchange's first real delivery. It's no longer a fallback, all development goes into FOLIO-Exchange, and a change to the files doesn't have to match the old tool. FOLIO-Exchange's client, sync and cache, field registry, MARC and delimited builders, delivery and credentials were adapted from it and are this project's own code now (see `NOTICE.md`). Until that repository removes its `legacy/` folder, its CI still compares the recipe's files with the old tool's.
 
 cHQ FOLIO Exchange Recipe's `CLAUDE.md` lists the FOLIO API facts that code depends on.
 

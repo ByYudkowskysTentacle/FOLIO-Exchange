@@ -204,7 +204,7 @@ It runs on one modest machine inside the library's network and handles a collect
 
 ![cHQ goes live first; a second vendor proves the design before the web UI. Phases: 0 Ship cHQ (now), 1 Generalize, 2 Guided setup, 3 Community, 4 Inbound (v2). Gates between them: first cHQ delivery accepted by cHQ; second recipe with no core code change; a non-developer sets up a feed unaided; three libraries in production. Below the phases, the write module runs now, beside them and with no gate, and phase 4 builds on it.](images/roadmap.png)
 
-No phase starts until the gate before it is met, with two exceptions so far. Phase 1's recipe format and field registry are built, and since 27 Oct 2026 gate 1 runs on them, with folio-chq-extract as the fallback. A simple UI for one person, the browser page and then the desktop app, came before gate 1. No dates are set; gate 1 is next.
+No phase starts until the gate before it is met, with two exceptions so far. Phase 1's recipe format and field registry are built, and since 27 Oct 2026 gate 1 runs on them; folio-chq-extract was the fallback until it was retired on 8 Dec 2026. A simple UI for one person, the browser page and then the desktop app, came before gate 1. No dates are set; gate 1 is next.
 
 The write module, started on 2 Dec 2026, runs beside the phases and has no gate: a library turns it on when it needs it. Phase 4's inbound loads will build on it.
 
@@ -218,7 +218,7 @@ The four scope questions were settled on 26 Oct 2026; the rest can wait for the 
 - [x] **Writing into FOLIO:** a separate write module, started on 2 Dec 2026. It's off until an admin turns it on, should have its own FOLIO account (recommended, not required), and takes one person two steps: preview, then apply. Scheduled inbound loads stay in v2, and patron-data loads still need a second approver.
 - [x] **The pilot library's tenant:** on Eureka, so phase 0 ships and is tested on Eureka.
 - [ ] **Patron data:** does any feed you need carry it, and under what agreement?
-- [x] **Home:** a new repo, FOLIO-Exchange. Since 27 Oct 2026 cHQ FOLIO Exchange Recipe (called FOLIOHQ until 28 Oct) holds the collectionHQ Academic recipe and its setup guide, and keeps its phase 0 tool as a fallback until the first delivery through FOLIO-Exchange. Proposing it to the FOLIO community (Reporting SIG) is still open.
+- [x] **Home:** a new repo, FOLIO-Exchange. Since 27 Oct 2026 cHQ FOLIO Exchange Recipe (called FOLIOHQ until 28 Oct) holds the collectionHQ Academic recipe and its setup guide, and kept its phase 0 tool as a fallback until the first delivery through FOLIO-Exchange; the tool was retired on 8 Dec 2026. Proposing it to the FOLIO community (Reporting SIG) is still open.
 - [x] **License:** MIT, the same as cHQ FOLIO Exchange Recipe (decided 26 Oct 2026).
 - [ ] **Name:** FOLIO-Exchange for now. Before announcing it, check FOLIO's trademark guidance so the name does not imply the FOLIO project endorses it.
 - [ ] **Upkeep:** whose staff time or funding maintains it, and which partner libraries test recipes?

@@ -160,8 +160,6 @@ If someone is helping you review the results, share the console output and `run-
 
 Nothing is scheduled and nothing was sent. In `history`, the dry run from section 3 shows as `built`. A run of this feed without `--no-deliver`, or from Run on the page, shows as `success (not sent: transport none)`. `release` refuses the feed, because there is nothing to send. To undo everything, delete the `%LOCALAPPDATA%\FOLIO-Exchange` folder (the program and the site folder) and the desktop launcher if you made one, and remove the entry whose name contains `folio-exchange/folio` from Windows Credential Manager (Control Panel > Credential Manager > Windows Credentials).
 
-If you also run `folio-chq-extract`, the older collectionHQ tool kept in cHQ FOLIO Exchange Recipe's `legacy` folder, it can use the same address, tenant and account, but it stores its password separately, under `folio-chq-folio`.
-
 ## From dry run to first delivery
 
 For collectionHQ Academic, the [setup guide](https://github.com/ByYudkowskysTentacle/cHQ-FOLIO-Exchange-Recipe/blob/main/docs/setup.md) in cHQ FOLIO Exchange Recipe covers going live in more depth; the steps below are the short version.

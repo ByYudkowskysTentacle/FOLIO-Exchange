@@ -222,7 +222,7 @@ About two and a half weeks to S4. S1 to S4 come before a second service, and S5 
 - The app, as in D3's tests: each secret looked for in the log, the jobs, the widgets and the files; label in name and mnemonics; problems announced; the dialog naming the feeds that will hold.
 - The page refuses a delivery change for a feed with a named destination and changes nothing.
 - Service definitions: a fingerprint from a definition is never pinned without the person's confirmation, a newer definition changes no saved destination, and a source provides only the service ids it lists.
-- Unchanged: byte parity, and the test that the bundled `chq-academic` matches its source.
+- Unchanged: the bundled recipe's fixture tests, and the test that the bundled `chq-academic` matches its source.
 
 ## Risks
 
