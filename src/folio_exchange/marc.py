@@ -176,6 +176,12 @@ class MarcBuilder:
         self.fixed_001 = 0
         self.fixed_999 = 0
         self.long_fields = 0
+        # Up to five instance HRIDs for each size problem, for the run's warnings.
+        self.examples: dict[str, list[str]] = {"truncated": [], "oversize": [], "long_fields": []}
+
+    def _example(self, kind: str, hrid: str | None) -> None:
+        if len(self.examples[kind]) < 5:
+            self.examples[kind].append(str(hrid))
 
     def finalize(self, rec: Record, instance: dict, rows: list[dict]) -> bytes | None:
         """Ensure 001 = instance HRID and 999 ff $i = instance UUID, embed item fields, return ISO 2709 bytes."""
@@ -192,12 +198,15 @@ class MarcBuilder:
             self.fixed_999 += 1
         rec.leader = rec.leader[:9] + "a" + rec.leader[10:]  # UTF-8
         rec.force_utf8 = True
-        self.long_fields += shorten_long_fields(rec)
+        shortened = shorten_long_fields(rec)
 
         items = rows[: self.max_items] if self.embed else []
         truncated = self.embed and len(rows) > self.max_items
         fields = [self._item_field(r) for r in items]
-        self.long_fields += sum(shorten_long_fields_one(f) for f in fields)
+        shortened += sum(shorten_long_fields_one(f) for f in fields)
+        if shortened:
+            self.long_fields += shortened
+            self._example("long_fields", hrid or instance.get("id"))
         for f in fields:
             rec.add_ordered_field(f)
         data = rec.as_marc()
@@ -208,12 +217,14 @@ class MarcBuilder:
             fields = fields[: len(fields) // 2]
             truncated = True
             data = rec.as_marc()
-        if truncated:
-            self.truncated += 1
         if len(data) > MAX_RECORD_BYTES:
             self.oversize += 1
+            self._example("oversize", hrid or instance.get("id"))
             log.warning("Instance %s exceeds the MARC record size limit; bib skipped (items kept in CSV)", hrid)
             return None
+        if truncated:                     # counted for bibs that are written; a skipped one is counted above
+            self.truncated += 1
+            self._example("truncated", hrid or instance.get("id"))
         return data
 
     def _item_field(self, row: dict) -> Field:

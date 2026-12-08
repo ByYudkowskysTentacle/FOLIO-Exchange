@@ -19,7 +19,7 @@ from pathlib import Path
 from . import credentials, delivery, feedops, notify, reads, runner, schedule, siteops, updating, version_text
 from .client import probe
 from .config import BUNDLED_RECIPES, SITE_FILE, Site, find_site, load_site, password_note, read_yaml, rewrite_key
-from .errors import ConfigError, FxError, LockBusy, RecipeError, damaged_database
+from .errors import ConfigError, FxError, LockBusy, RecipeError, SafetyCheckFailed, damaged_database
 from .fields import FIELDS
 from .history import History, not_sent
 from .logsetup import setup_logging
@@ -165,7 +165,10 @@ def cmd_check(args) -> int:
     client = runner.client_for(site)
     client.connect()
     print(f"Logged in to {client.base_url} (tenant {client.tenant}) as {client.username}")
-    needed = set().union(*(set(f.reads) for f in chosen)) if chosen else set(reads.READS)
+    # What the enabled feeds need, as on the page (views.check_connection); a feed named on the command line is
+    # probed even when paused, since the person asked for it. No such feed: everything FOLIO-Exchange reads.
+    probed = chosen if args.feed else [f for f in chosen if f.enabled]
+    needed = set().union(*(set(f.reads) for f in probed)) if probed else set(reads.READS)
     results = probe(client, needed)
     for r in results:
         label = f"{r['name']} ({r['path']})"
@@ -1239,7 +1242,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     except FxError as exc:
         log.error("%s", exc)
-        return 2 if exc.__class__.__name__ in ("SafetyCheckFailed", "HeldForRelease") else 1
+        return 2 if isinstance(exc, SafetyCheckFailed) else 1
     except OSError as exc:
         log.error("%s: %s", type(exc).__name__, exc)
         return 1

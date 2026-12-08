@@ -283,6 +283,14 @@ def _remove(path: Path) -> bool:
     return not path.exists()
 
 
+def _free_name(path: Path) -> Path:
+    """``path`` with ``.1``, ``.2``… added, the first that isn't taken."""
+    n = 1
+    while path.with_name(f"{path.name}.{n}").exists():
+        n += 1
+    return path.with_name(f"{path.name}.{n}")
+
+
 def swap(plan: dict, *, run=subprocess.run, rename=os.rename, processes=processes_in, now=_now,
          sleep=time.sleep, wait_seconds: int = WAIT_SECONDS) -> dict:
     """Swap the program folder for the one the plan built, or leave (or put back) the old one. Never raises
@@ -403,6 +411,10 @@ def swap(plan: dict, *, run=subprocess.run, rename=os.rename, processes=processe
         problem = version_problem(run, program, version)
         if problem:
             reason = f"FOLIO-Exchange {version} didn't work after the swap, because {problem}."
+            # A program.failed left by an earlier rollback (one whose removal failed) would make this rename fail
+            # and leave the broken version in place: remove it, or move aside to a free name when it won't go.
+            if not _remove(failed):
+                failed = _free_name(failed)
             try:
                 move(program, failed)
             except OSError as back:
@@ -410,15 +422,17 @@ def swap(plan: dict, *, run=subprocess.run, rename=os.rename, processes=processe
                 result["program"] = "new"
                 done.append(f"FOLIO-Exchange {version} is in {program}, though it didn't pass its check. The "
                             f"version from before the update, {old_version}, is in {outgoing}.")
-                left.append(f"Run the installer again, or rename {program} to {FAILED} and then {outgoing} to "
-                            f"{PROGRAM}.")
+                left.append(f"Run the installer again, or rename {program} to {failed.name} and then {outgoing} "
+                            f"to {PROGRAM}.")
                 return stop(f"{reason} The old version couldn't be put back ({back.strerror or back}).")
             try:
                 move(outgoing, program)
             except OSError as back:
                 none_left()
+                done.append(f"FOLIO-Exchange {version}, which didn't pass its check, is in {failed}.")
                 return stop(f"{reason} The old version couldn't be put back ({back.strerror or back}).")
-            _remove(failed)
+            if not _remove(failed):
+                left.append(f"{failed} couldn't be removed. Delete it to free the space.")
             return stop(f"{reason} The old version was put back.")
 
         result["program"] = "new"

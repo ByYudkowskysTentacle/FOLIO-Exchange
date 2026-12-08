@@ -247,7 +247,13 @@ def install(version: str, *, key: Any, own: Path | None, sites: Iterable[Path] |
         exe, args, _folder = startup.app_command(Path(own), "options")
         restart.append([exe, *args])
     log.info("Closing FOLIO-Exchange to switch to %s…", version)
-    started = engine.start_swap(res["plan"], restart=restart)
+    try:
+        started = engine.start_swap(res["plan"], restart=restart)
+    except Exception as exc:  # noqa: BLE001 - the windows and the tray closed for the update must come back
+        log.warning("The update couldn't start: %s", exc, exc_info=True)
+        started = {"ok": False, "stage": "swap", "program": "old", "done": [], "left": [],
+                   "reason": "Something went wrong, so the update didn't start. Nothing was changed. The details "
+                             "are in the log."}
     if not started.get("ok"):
         give_back()
         return {**started, "version": version, "from": __version__}

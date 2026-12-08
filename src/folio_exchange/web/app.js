@@ -205,8 +205,13 @@ const RUN_LABELS = { success: "Delivered", held: "Held for review", blocked: "Bl
                      built: "Built, not sent", preview: "Preview" };
 const DONE_TOASTS = { success: "Delivered.", held: "Held for your review.", blocked: "Blocked: see the summary.",
                       failed: "The run failed: see the summary.", built: "Built. Nothing was sent.", preview: "Preview ready." };
+// A run's status as its badge and label show it: "built" for a success that sent nothing (views' not_sent, and the
+// site summary's last_not_sent), as the desktop app's model.status_words does.
+function runStatus(status, notSent) {
+  return notSent && status === "success" ? "built" : status;
+}
 function runLabel(run) {
-  const status = run.not_sent && run.status === "success" ? "built" : run.status;
+  const status = runStatus(run.status, run.not_sent);
   return RUN_LABELS[status] || status;
 }
 function doneToast(result) {
@@ -811,7 +816,7 @@ function renderSidebar() {
     list.append(h("li", {}, h("button", {
       class: "nav-item", type: "button", "aria-current": current ? "true" : "false", "data-key": `nav-${f.name}`,
       onclick: () => go({ type: "feed", name: f.name }),
-    }, S.job && S.job.feed === f.name ? badge("running", "Busy") : f.enabled ? badge(f.last_status) : badge("none", "Off"),
+    }, S.job && S.job.feed === f.name ? badge("running", "Busy") : f.enabled ? badge(runStatus(f.last_status, f.last_not_sent)) : badge("none", "Off"),
       h("span", { class: "nav-text" }, h("span", { class: "nav-name", text: f.name }),
         h("span", { class: "nav-sub", text: f.title })))));
   }
@@ -1072,7 +1077,7 @@ function overviewTab(f) {
     ["Uses", h("code", { text: f.uses })],
     ["Schedule", f.enabled && f.schedule.next ? `${f.schedule.describe}; next ${when(f.schedule.next)}` : f.schedule.describe],
     ["Sends to", h("span", { class: "mono", text: f.delivery.where })],
-    ["Last run", last ? h("span", {}, badge(last.status), ` ${when(last.started)} · ${num(last.items)} items, ${num(last.bibs)} bibs`) : "never"],
+    ["Last run", last ? h("span", {}, badge(runStatus(last.status, last.not_sent)), ` ${when(last.started)} · ${num(last.items)} items, ${num(last.bibs)} bibs`) : "never"],
     last && nextStep(last.status, f) && !f.waiting ? ["Next step", nextStep(last.status, f)] : null,
     ["Feed file", h("span", { class: "mono", text: f.file })],
   ]));
@@ -2068,8 +2073,8 @@ function historyTab() {
   // The row opens the run on a click; its first cell is a real button, so Tab reaches it and Enter or Space opens it.
   h("tbody", {}, S.runs.map((r) => h("tr", { class: "clickable", onclick: () => showRun(r.id) },
     h("td", {}, h("button", { class: "row-open", type: "button", "data-key": `run-${r.id}`,
-      "aria-label": `Open the run of ${when(r.started)}: ${r.status}`,
-      onclick: (e) => { e.stopPropagation(); showRun(r.id); } }, badge(r.status))),
+      "aria-label": `Open the run of ${when(r.started)}: ${runLabel(r)}`,
+      onclick: (e) => { e.stopPropagation(); showRun(r.id); } }, badge(runStatus(r.status, r.not_sent)))),
     h("td", { text: when(r.started) }), h("td", { text: r.trigger || "" }),
     h("td", { class: "num", text: num(r.items) }), h("td", { class: "num", text: num(r.bibs) }),
     h("td", { class: "mono", text: r.folder || "" }),
@@ -2116,7 +2121,7 @@ function resultPanel() {
   const rep = R.report || {};
   const b = rep.build || {};
   const tabs = ["rows", "summary"].concat(R.job ? ["log"] : []);
-  const head = h("div", { class: "result-head" }, badge(run.status || R.status),
+  const head = h("div", { class: "result-head" }, badge(runStatus(run.status || R.status, run.not_sent)),
     h("span", { class: "label", text: runLabel(run) }),
     R.job ? h("span", { class: "stat" }, "Time ", h("b", { text: `${R.job.seconds} s` })) : h("span", { class: "stat", text: when(run.started) }),
     h("span", { class: "stat" }, "Bibs ", h("b", { text: num(run.bibs ?? b.bibs_written) })),
@@ -2141,7 +2146,7 @@ function runSummary(run, rep) {
   const skipped = Object.entries(b.items_skipped || {}).map(([k, v]) => `${k}: ${num(v)}`).join(", ");
   return [
     kv([
-      ["Status", h("span", {}, badge(run.status), " ", run.status)],
+      ["Status", h("span", {}, badge(runStatus(run.status, run.not_sent)), " ", runLabel(run))],
       ["Started", when(run.started)],
       ["Recipe", run.recipe],
       rep.held ? ["Held because", pageWords(rep.held)] : null,

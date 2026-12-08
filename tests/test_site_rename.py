@@ -323,9 +323,10 @@ def test_the_page_has_an_options_view_for_the_folder():
 
 # The page now also runs inside the desktop app, which has no console: a console program it starts must not
 # flash a console window up (regressions).
-def test_looking_for_the_scheduled_task_opens_no_console_window():
+def test_looking_for_the_scheduled_task_opens_no_console_window(tmp_path, monkeypatch):
     seen = []
-    siteops._task_exists("FOLIO-Exchange (x)", lambda args, **k: seen.append(k) or types.SimpleNamespace(returncode=1))
+    monkeypatch.setattr(siteops.platform, "system", lambda: "Windows")
+    siteops.task_registered(tmp_path / "x", lambda args, **k: seen.append(k) or types.SimpleNamespace(returncode=1))
     assert seen[0]["creationflags"] == getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
@@ -359,8 +360,8 @@ def test_windows_tools_are_started_from_system32_never_the_current_folder(tmp_pa
         started.append(args[0])
         return subprocess.CompletedProcess(args, 0, b"", b"")
 
-    siteops._task_exists("FOLIO-Exchange (x)", run)
-    monkeypatch.setattr(subprocess, "run", run)                       # setupops and permissions call it
+    siteops.task_registered(tmp_path / "x", run)
+    monkeypatch.setattr(subprocess, "run", run)                     # setupops and permissions call it
     setupops._owner_only(tmp_path / "x.key")
     permissions._icacls(tmp_path)
     started.append(schedule.windows_task_args(tmp_path, tmp_path / "task.xml")[0])

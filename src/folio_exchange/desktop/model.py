@@ -37,7 +37,8 @@ ERRAND_WORDS = {"release-summary": "Looking at what a release would send", "enab
                 "permissions": "Checking the FOLIO account's permissions", "feed-settings": "Reading a feed's settings",
                 "recipe-check": "Checking a recipe source", "recipe-form": "Opening the recipe builder",
                 "recipe-review": "Checking a custom recipe", "rename": "Renaming the site folder",
-                "register": "Registering the scheduled task", "task": "Looking for the scheduled task",
+                "register": "Registering the scheduled task",
+                "register-clash": "Looking for another site's task of the same name", "task": "Looking for the scheduled task",
                 "alert-settings": "Reading the alert settings", "after-update": "Recording the last update"}
 # The new-feed wizard's and settings form's schedules (the page's SCHEDULES): the value, and how it is offered.
 SCHEDULES = (("Sun 03:30", "Weekly, on Sunday at 03:30"), ("daily 03:30", "Daily at 03:30"),

@@ -113,19 +113,46 @@ def _save(name: str, data: object, folder: Path | None = None) -> None:
     os.replace(tmp, folder / name)
 
 
-def watched_sites() -> list[Path]:
-    """The site folders the tray watches (``tray.json``), in the order they were added. Read from the list
-    alone, as ``recent_sites`` is: the tray finds a folder that has gone when it looks at it."""
+class TrayListUnreadable(OSError):
+    """``tray.json`` is there but can't be read or isn't a list of sites. Never the same as an empty list: the
+    tray must not close on it, and nothing may write the list over it."""
+
+
+def read_watched() -> list[Path]:
+    """The site folders the tray watches (``tray.json``), in the order they were added; [] when there is no
+    list yet. Raises TrayListUnreadable when the file is there but can't be read (a share or an antivirus holding
+    it, a damaged file). Read from the list alone, as ``recent_sites`` is: the tray finds a folder that has gone
+    when it looks at it."""
+    path = local_dir() / TRAY_FILE
     try:
-        raw = json.loads((local_dir() / TRAY_FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
         return []
+    except OSError as exc:
+        raise TrayListUnreadable(f"Couldn't read the tray's list of sites, {path}. "
+                                 f"{exc.strerror or exc}.") from exc
+    try:
+        raw = json.loads(text)
+    except ValueError as exc:
+        raise TrayListUnreadable(f"The tray's list of sites, {path}, is damaged.") from exc
     items = raw.get("sites") if isinstance(raw, dict) else None
+    if not isinstance(items, list):
+        raise TrayListUnreadable(f"The tray's list of sites, {path}, is damaged.")
     out: list[Path] = []
-    for item in items if isinstance(items, list) else []:
+    for item in items:
         if isinstance(item, str) and item and not any(_same(Path(item), p) for p in out):
             out.append(Path(item))
     return out
+
+
+def watched_sites() -> list[Path]:
+    """``read_watched`` for what only looks (the Options switch, the update's list of sites): a list that can't
+    be read is logged and counts as empty. What changes the list, or closes the tray, uses ``read_watched``."""
+    try:
+        return read_watched()
+    except TrayListUnreadable as exc:
+        log.warning("%s", exc)
+        return []
 
 
 def is_watched(root: Path) -> bool:
@@ -135,9 +162,11 @@ def is_watched(root: Path) -> bool:
 
 def watch_site(root: Path, on: bool) -> list[Path]:
     """Add ``root`` to the tray's sites (``on``) or take it off, and save the list. Raises OSError when the list
-    cannot be saved: unlike the recent list, the person asked for this and must hear that it didn't happen."""
+    cannot be saved: unlike the recent list, the person asked for this and must hear that it didn't happen. A list
+    that is there but can't be read raises TrayListUnreadable (an OSError) and is left as it is, so the other
+    sites on it are never dropped."""
     root = Path(os.path.abspath(root))
-    keep = [p for p in watched_sites() if not _same(p, root)]
+    keep = [p for p in read_watched() if not _same(p, root)]
     sites = [*keep, root] if on else keep
     _save(TRAY_FILE, {"sites": [str(p) for p in sites]}, local_dir())
     return sites
@@ -145,9 +174,14 @@ def watch_site(root: Path, on: bool) -> list[Path]:
 
 def rename_watched(old: Path, new: Path) -> None:
     """After the site folder ``old`` was renamed to ``new``: the new name takes the old one's place in the tray's
-    list. Nothing changes when the tray doesn't watch ``old``; a list that cannot be saved is logged."""
+    list. Nothing changes when the tray doesn't watch ``old``; a list that cannot be read or saved is logged, and
+    one that can't be read is left as it is."""
     old, new = Path(os.path.abspath(old)), Path(os.path.abspath(new))
-    sites = watched_sites()
+    try:
+        sites = read_watched()
+    except TrayListUnreadable as exc:
+        log.warning("%s %s wasn't renamed on it.", exc, old)
+        return
     if not any(_same(p, old) for p in sites):
         return
     out: list[Path] = []

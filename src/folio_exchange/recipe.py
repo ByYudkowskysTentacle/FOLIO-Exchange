@@ -337,7 +337,7 @@ def validate_recipe(data: dict, where: str, *, shared: bool = True) -> list[str]
     names: list[str] = []
     formats: list[str] = []
     delimited: list[dict] = []
-    file_names: dict[str, str] = {}
+    file_names: dict[str, tuple[str, str]] = {}      # lower-cased file name -> (output, file name)
     if not isinstance(outputs, list) or not outputs:
         if shared or outputs is not None:
             c.add("outputs", "list one or more outputs")
@@ -357,10 +357,14 @@ def validate_recipe(data: dict, where: str, *, shared: bool = True) -> list[str]
             continue
         base = str(o.get("file_name", OUTPUT_DEFAULTS[fmt]["file_name"]))
         final = f"{base}.{'mrc' if fmt == 'marc21' else o.get('extension', 'csv')}"
-        if final in file_names:
-            c.add(f"{label}.file_name", f"{final} is also the file name of output {file_names[final]!r}; "
-                                        "each output needs its own file name")
-        file_names.setdefault(final, str(name))
+        # Compared without case: on Windows (and often at the vendor) A.csv and a.csv are one file.
+        if final.lower() in file_names:
+            other, other_final = file_names[final.lower()]
+            same = (f"{final} is also the file name of output {other!r}" if other_final == final else
+                    f"{final} and the file name of output {other!r}, {other_final}, differ only in case, so they "
+                    "are the same file on Windows")
+            c.add(f"{label}.file_name", f"{same}; each output needs its own file name")
+        file_names.setdefault(final.lower(), (str(name), final))
         formats.append(fmt)
         c.keys(o, OUTPUT_DEFAULTS[fmt], label)
         if "file_name" in o:
@@ -515,6 +519,13 @@ def load_recipe_file(path: Path) -> Recipe:
     return Recipe(id=data["recipe"], version=parse_version(data["version"]), data=data, path=path)
 
 
+def unreadable_recipe(exc: Exception) -> str:
+    """The problem recorded for a recipe file whose checks failed with something other than RecipeError (a
+    setting of a shape no check expected, such as columns: 5)."""
+    return (f"could not be checked ({type(exc).__name__}: {exc}); a setting may have the wrong shape (a single "
+            "value where a list belongs, or the reverse). Compare it with a bundled recipe.")
+
+
 def _normalised(content: bytes) -> bytes:
     """A recipe file's bytes apart from line endings and a byte-order mark (a Windows checkout may store CRLF)."""
     return content.removeprefix(b"\xef\xbb\xbf").replace(b"\r\n", b"\n")
@@ -547,6 +558,9 @@ class RecipeLibrary:
                     r = load_recipe_file(path)
                 except RecipeError as exc:
                     self._problems.append(f"{path}:\n  " + str(exc).replace("\n", "\n  "))
+                    continue
+                except Exception as exc:  # noqa: BLE001 - one odd recipe file must never stop every command
+                    self._problems.append(f"{path}:\n  {unreadable_recipe(exc)}")
                     continue
                 kept = self._recipes.setdefault((r.id, r.version), r)
                 if kept is not r:
@@ -1061,7 +1075,3 @@ def load_feeds(site: Site, library: RecipeLibrary | None = None) -> list[Feed]:
     if errors:
         raise ConfigError("\n".join(errors.values()))
     return feeds
-
-
-def feed_errors(site: Site, library: RecipeLibrary) -> dict[str, str]:
-    return load_all(site, library)[1]

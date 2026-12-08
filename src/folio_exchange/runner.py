@@ -11,6 +11,7 @@ import json
 import logging
 import sqlite3
 import traceback
+import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -103,8 +104,15 @@ def _new_run_dir(base: Path, prefix: str = "", hist: History | None = None) -> P
 
 
 def _write_report(run_dir: Path | None, report: dict) -> None:
+    """Write run-report.json. A file that can't be written (a full disk, a locked file) is logged and never
+    stops the caller: the history row, which holds the same report, must still be finished, or a run whose files
+    were sent would stay `running` and the next pass would fail it and send them again."""
     if run_dir is not None and run_dir.exists():
-        (run_dir / "run-report.json").write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
+        try:
+            (run_dir / "run-report.json").write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
+        except OSError as exc:
+            log.warning("Couldn't write run-report.json in %s (%s). The run history still has the report.",
+                        run_dir, exc)
 
 
 def _major(version: str | None) -> str | None:
@@ -547,7 +555,7 @@ def run_feed(site: Site, feed: Feed, opts: RunOptions, *, hist: History,
     except Exception as exc:  # noqa: BLE001 - top level: report every failure
         status, code, error = "failed", 1, f"{type(exc).__name__}: {exc}"
         log.error("Run failed: %s", error)
-        log.debug("%s", traceback.format_exc())
+        log.warning("%s", traceback.format_exc())     # a bug: the traceback goes in the library's log
     if error:
         report["error"] = error
     report["status"] = status
@@ -585,6 +593,26 @@ def marc_warnings(site: Site, rep: BuildReport) -> list[str]:
     if rep.marc_unreadable:
         out.append(f"{rep.marc_unreadable:,} MARC records could not be read or written and were sent as brief records "
                    f"(for example {examples}); see the log.")
+    return out + marc_size_warnings(rep)
+
+
+def marc_size_warnings(rep: BuildReport) -> list[str]:
+    """Plain warnings when MARC records were too big: bibs left out of the MARC file, bibs that carry only some of
+    their items, and fields cut short. Previews show these too."""
+    ex = rep.marc_size_examples or {}
+    others = len(rep.outputs) > 1          # the delimited files still have every item
+    out = []
+    if rep.marc_oversize_skipped:
+        out.append(f"{rep.marc_oversize_skipped:,} bibs were too big for a MARC record (over 99,999 bytes) and were "
+                   f"left out of the MARC file (for example {', '.join(ex.get('oversize', []))})."
+                   + (" Their items are still in the other files." if others else ""))
+    if rep.marc_items_truncated:
+        out.append(f"{rep.marc_items_truncated:,} bibs had more items than fit in one MARC record, so some items were "
+                   f"left out of it (for example {', '.join(ex.get('truncated', []))})."
+                   + (" Every item is still in the other files." if others else ""))
+    if rep.marc_long_fields_truncated:
+        out.append(f"{rep.marc_long_fields_truncated:,} MARC fields were longer than 9,999 bytes and were cut short "
+                   f"(for example in {', '.join(ex.get('long_fields', []))}).")
     return out
 
 
@@ -1050,12 +1078,29 @@ def release(site: Site, feed: Feed, run_dir: Path | None, *, force: bool = False
 
 
 # ------------------------------------------------------------- preview
+PREVIEW_CACHE = "preview-cache"          # data/preview-cache-<random>.sqlite, one per preview
+PREVIEW_CACHE_STALE = timedelta(hours=24)
+
+
+def _remove_stale_preview_caches(site: Site) -> None:
+    """Remove preview caches left by a preview that was ended part way (or the single preview-cache.sqlite of
+    older versions), once they are a day old: a preview running now is never that old. One still open (Windows
+    refuses to remove it) is left for next time."""
+    cutoff = datetime.now().timestamp() - PREVIEW_CACHE_STALE.total_seconds()
+    for p in site.cache_path.parent.glob(f"{PREVIEW_CACHE}*.sqlite*"):
+        try:
+            if p.stat().st_mtime < cutoff:
+                p.unlink()
+        except OSError:
+            pass
+
+
 def preview(site: Site, feed: Feed, instances: int = 10) -> RunResult:
     """Sample live data into a temporary cache and build PREVIEW_ files under out/<feed>/preview-…"""
     run_dir = _new_run_dir(site.out_dir / feed.name, "preview-")
-    temp = site.cache_path.with_name("preview-cache.sqlite")
-    for p in (temp, temp.with_name(temp.name + "-wal"), temp.with_name(temp.name + "-shm")):
-        p.unlink(missing_ok=True)
+    _remove_stale_preview_caches(site)
+    # A cache of its own, so two previews of one site at once never share (or remove) one file.
+    temp = site.cache_path.with_name(f"{PREVIEW_CACHE}-{uuid.uuid4().hex[:12]}.sqlite")
     report: dict = {"version": __version__, "feed": feed.name, "recipe": feed.recipe.id,
                     "recipe_version": feed.recipe.version_str, "trigger": "preview", "run_dir": str(run_dir),
                     "started": now_utc().isoformat()}
@@ -1069,7 +1114,7 @@ def preview(site: Site, feed: Feed, instances: int = 10) -> RunResult:
         samples = checks.sample_files(feed)
         if samples:
             report["conformance"] = checks.conformance(feed, run_dir, samples, rep.outputs)
-        warnings = legacy_warnings(rep, feed.legacy)
+        warnings = marc_size_warnings(rep) + legacy_warnings(rep, feed.legacy)
         try:
             checks.required_fields(feed, rep, preview=True)
         except SafetyCheckFailed as exc:
@@ -1080,7 +1125,7 @@ def preview(site: Site, feed: Feed, instances: int = 10) -> RunResult:
         status, error = "failed", str(exc)
     except Exception as exc:  # noqa: BLE001 - report every failure the same way
         status, error = "failed", f"{type(exc).__name__}: {exc}"
-        log.debug("%s", traceback.format_exc())
+        log.warning("%s", traceback.format_exc())
     finally:
         cache.close()
         for p in (temp, temp.with_name(temp.name + "-wal"), temp.with_name(temp.name + "-shm")):

@@ -54,7 +54,7 @@ from urllib.parse import parse_qs, urlparse
 from urllib.request import ProxyHandler, Request, build_opener
 
 from . import __version__, installed_commit, setupops, siteops, sources, views
-from .config import SITE_FILE, load_site
+from .config import load_site
 from .errors import ConfigError, FxError
 from .jobs import Jobs
 
@@ -268,9 +268,6 @@ class App:
         return {"shown": self.show(self.link())}
 
     # -- GET
-    def _ready(self) -> bool:
-        return (self.site_root / SITE_FILE).is_file()
-
     def get(self, path: str, query: dict) -> Any:
         root = self.site_root
         if path == "/api/site":

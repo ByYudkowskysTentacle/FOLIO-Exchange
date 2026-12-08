@@ -141,15 +141,20 @@ class Builder:
 
 
 class Runner:
-    """Stands in for subprocess.run: ``--version`` prints the VERSION file of the environment the program is in;
-    nothing else is run."""
+    """Stands in for subprocess.run: ``--version`` prints the VERSION file of the environment the program is in,
+    and the environment's Python imports Qt unless the environment is in ``no_qt``; nothing else is run."""
 
-    def __init__(self, broken=()):
-        self.broken, self.calls = set(broken), []
+    def __init__(self, broken=(), no_qt=()):
+        self.broken, self.no_qt, self.calls = set(broken), set(no_qt), []
 
     def __call__(self, argv, **kw):
         self.calls.append(argv)
         env = Path(argv[0]).parents[1]
+        if Path(argv[0]).name == swaphelper.env_python(env).name and argv[-2:] == ["-c", selfupdate.QT_IMPORT]:
+            if env.name in self.no_qt:
+                return types.SimpleNamespace(returncode=1, stdout="", stderr="ImportError: DLL load failed while "
+                                             "importing QtWidgets: The specified procedure could not be found.")
+            return types.SimpleNamespace(returncode=0, stdout="", stderr="")
         assert Path(argv[0]).name == swaphelper.program_exe(env).name, argv
         if env.name in self.broken:
             return types.SimpleNamespace(returncode=1, stdout="", stderr="ImportError: no module named yaml")

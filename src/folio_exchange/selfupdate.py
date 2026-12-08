@@ -67,6 +67,7 @@ MAX_SMALL_BYTES = 64 * 1024
 CONNECT_SECONDS = 30
 STALL_SECONDS = 60          # no bytes for this long stops a download
 MAX_REDIRECTS = 4
+BUILD_SECONDS = 1800        # for each step of building program.new
 UPDATES = "updates"
 PLAN = "plan.json"
 RESULT = "result.json"
@@ -473,6 +474,22 @@ def _has_qt(program: Path) -> bool:
     return any(program.glob("Lib/site-packages/PySide6*")) or any(program.glob("lib/python*/site-packages/PySide6*"))
 
 
+QT_IMPORT = "import PySide6.QtWidgets,PySide6.QtNetwork"      # what install.ps1 tests before it offers the app
+
+
+def qt_problem(run: Callable, env: Path) -> str | None:
+    """Why the desktop app's Qt doesn't load in ``env``'s Python, or None. Qt loads only in a Python it was built
+    for, and a ``--version`` that works says nothing about it."""
+    try:
+        r = swaphelper._run_quiet(run, [swaphelper.env_python(env), "-I", "-X", "utf8", "-c", QT_IMPORT],
+                                  cwd=Path(env).parent)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return f"its Python didn't start ({exc})"
+    if r.returncode != 0:
+        return f"the desktop app's Qt doesn't load in it ({swaphelper._last_line(r)})"
+    return None
+
+
 def _constraints(archive: Path, work: Path) -> Path | None:
     """The zip's own constraints.txt (the tested versions), as install.ps1 uses it."""
     with zipfile.ZipFile(archive) as z:
@@ -490,9 +507,13 @@ def build_environment(base_python: Path, archive: Path, target: Path, work: Path
     install.ps1 does: the same base Python, the zip's own constraints.txt, and Qt when the current program has
     it. Returns FOLIO-Exchange's wheel. Dependencies come from PyPI."""
     def step(argv: list, what: str) -> None:
-        r = run([str(a) for a in argv], capture_output=True, text=True, encoding="utf-8", errors="replace",
-                stdin=subprocess.DEVNULL, timeout=1800, cwd=str(work),
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        try:
+            r = run([str(a) for a in argv], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                    stdin=subprocess.DEVNULL, timeout=BUILD_SECONDS, cwd=str(work),
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except subprocess.TimeoutExpired:
+            raise Stopped("build", f"{what} took more than {BUILD_SECONDS // 60} minutes, so it was "
+                                   "stopped.") from None
         if r.returncode != 0:
             last = [ln for ln in f"{r.stdout or ''}\n{r.stderr or ''}".splitlines() if ln.strip()]
             raise Stopped("build", f"{what} failed ({last[-1].strip() if last else r.returncode}).")
@@ -599,7 +620,7 @@ def updates_folder() -> Path:
 
 def _prune(folder: Path, keep: set[str]) -> None:
     """Delete what an earlier update left: its download and its site copies. Called once a new download has
-    passed its checks, so there's always one way back."""
+    passed its checks and the sites have been copied again, so there's always one way back."""
     for p in folder.iterdir():
         if p.name in keep or not p.is_dir():
             continue
@@ -668,7 +689,6 @@ def prepare(tag: str, *, key: Any, install: dict | None = None, current: str = _
             archive = fetch_release(tag, folder, key=key, http=http if http is not None else download_session())
             done.append(f"Downloaded FOLIO-Exchange {version} and checked its signature.")
             stage_dirs.remove(folder)
-            _prune(updates, {version, f"from-{current}", HELPER})
 
             result["stage"] = "copy"
             copies = updates / f"from-{current}"
@@ -683,20 +703,22 @@ def prepare(tag: str, *, key: Any, install: dict | None = None, current: str = _
             done.extend(f"{s} wasn't copied, because there's no site there now." for s in got["skipped"])
             done.extend(f"{s} wasn't copied, because it can't be reached. It's only on the list of recent sites."
                         for s in got["unreachable"])
+            _prune(updates, {version, f"from-{current}", HELPER})     # only now that the new copies are there
 
             result["stage"] = "build"
-            if new.exists():
-                shutil.rmtree(new)
-                if new.exists():
-                    raise Stopped("build", f"{new} is left from an earlier update and couldn't be removed. "
-                                           "Delete it, then try again.")
+            if not swaphelper._remove(new):     # removes what it can, then looks, so a folder that won't go gets this
+                raise Stopped("build", f"{new} is left from an earlier update and couldn't be removed. "
+                                       "Delete it, then try again.")
             work = folder / "build"
             work.mkdir()
             stage_dirs.append(new)
             build = builder or build_environment
-            build(Path(install["python"]), archive, new, work, desktop=_has_qt(program))
+            desktop = _has_qt(program)
+            build(Path(install["python"]), archive, new, work, desktop=desktop)
             result["stage"] = "check"
             problem = swaphelper.version_problem(run, new, version)
+            if not problem and desktop:                     # here a failure costs nothing; after the swap, a rollback
+                problem = qt_problem(run, new)
             if problem:
                 raise Stopped("check", f"FOLIO-Exchange {version} was built, but {problem}. Nothing was changed.")
             retarget_scripts(new, program)
@@ -716,8 +738,10 @@ def prepare(tag: str, *, key: Any, install: dict | None = None, current: str = _
     except Stopped as exc:
         result.update(stage=exc.stage, reason=exc.reason)
         result["left"] += exc.left
-    except (OSError, sqlite3.Error) as exc:
-        result["reason"] = f"The update stopped ({exc}). Nothing was changed."
+    except (OSError, sqlite3.Error, subprocess.SubprocessError, FxError) as exc:
+        # FxError: the updates folder that can't be made owner-only, say; SubprocessError: a program the update
+        # runs that took too long. Either way the clean-up below runs, and the person gets a sentence.
+        result["reason"] = f"The update stopped ({str(exc).rstrip('.') or type(exc).__name__}). Nothing was changed."
     for p in stage_dirs:
         shutil.rmtree(p, ignore_errors=True)
     if result["stage"] in ("download", "verify") and folder is not None:
@@ -755,32 +779,41 @@ def start_swap(plan_path: str | os.PathLike, *, restart: Iterable[list[str]] = (
                launch: Callable = subprocess.Popen) -> dict:
     """Start the swap from outside the program folder: copy ``swaphelper.py`` into the updates folder and run
     it with the install's base Python. The caller quits right after; the helper waits for it. ``restart`` lists
-    the programs (from the program folder) to start again afterwards."""
-    plan = _read_plan(plan_path)
+    the programs (from the program folder) to start again afterwards. Never raises for a plan it can't read or a
+    file it can't write: the result says the update couldn't start, and the marker is gone again."""
     now = now or datetime.now(timezone.utc).astimezone()
-    if swaphelper.in_quiet_minutes(now):
-        return {"ok": False, "stage": "busy", "program": "old", "done": [], "left": [],
-                "reason": "Scheduled runs start between minutes 5 and 15 of each hour. Try the update again after "
-                          "that."}
-    plan["restart"] = [list(map(str, argv)) for argv in restart]
-    Path(plan_path).write_text(json.dumps(plan, indent=1), encoding="utf-8")
-    helper_dir = Path(plan["result"]).parent / HELPER
-    helper_dir.mkdir(parents=True, exist_ok=True)
-    helper = helper_dir / "swaphelper.py"
-    shutil.copyfile(Path(swaphelper.__file__), helper)
-    Path(plan["result"]).unlink(missing_ok=True)
-    write_marker(plan["root"], plan["version"], now)
-    flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | \
-        getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    marked: Path | None = None
     try:
-        launch([plan["python"], "-I", "-X", "utf8", str(helper), str(plan_path), str(plan["root"]), str(plan["result"])],
+        plan = _read_plan(plan_path)
+        if swaphelper.in_quiet_minutes(now):
+            return {"ok": False, "stage": "busy", "program": "old", "done": [], "left": [],
+                    "reason": "Scheduled runs start between minutes 5 and 15 of each hour. Try the update again "
+                              "after that."}
+        plan["restart"] = [list(map(str, argv)) for argv in restart]
+        Path(plan_path).write_text(json.dumps(plan, indent=1), encoding="utf-8")
+        helper_dir = Path(plan["result"]).parent / HELPER
+        helper_dir.mkdir(parents=True, exist_ok=True)
+        helper = helper_dir / "swaphelper.py"
+        shutil.copyfile(Path(swaphelper.__file__), helper)
+        Path(plan["result"]).unlink(missing_ok=True)
+        marked = write_marker(plan["root"], plan["version"], now)
+        flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | \
+            getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        launch([plan["python"], "-I", "-X", "utf8", str(helper), str(plan_path), str(plan["root"]),
+                str(plan["result"])],
                cwd=str(helper_dir),
                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True,
                creationflags=flags)
-    except OSError as exc:
-        marker_path(plan["root"]).unlink(missing_ok=True)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, FxError) as exc:
+        if marked is not None:
+            try:
+                marked.unlink(missing_ok=True)
+            except OSError:
+                log.warning("Couldn't delete %s. Scheduled runs skip while it's less than an hour old.", marked)
+        why = (exc.strerror if isinstance(exc, OSError) else None) or str(exc).rstrip(".") or type(exc).__name__
+        log.warning("The update couldn't start: %s", exc)
         return {"ok": False, "stage": "swap", "program": "old", "done": [], "left": [],
-                "reason": f"The update couldn't start ({exc.strerror or exc}). Nothing was changed."}
+                "reason": f"The update couldn't start ({why}). Nothing was changed."}
     return {"ok": True, "stage": "swap", "program": "old", "done": [],
             "left": [f"FOLIO-Exchange closes, switches to {plan['version']} and opens again."], "reason": None}
 
