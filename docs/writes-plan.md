@@ -219,7 +219,7 @@ Preview, apply and undo each add a line to the site's audit log.
 - hooks to fail a PUT, to answer 403, and to change a record between the read and the write, as another person would;
 - `mock.writes`, the list of writes it received.
 
-Its default records stay as they are wherever the builders read them, so byte parity with cHQ FOLIO Exchange Recipe holds.
+Its default records stay as they are wherever the builders read them, so the bundled recipe's files don't change.
 
 ### Tests
 

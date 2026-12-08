@@ -4,7 +4,7 @@ FOLIO-Exchange is released under the MIT License (see `LICENSE`). It adapts code
 
 ## folio-chq-extract (cHQ FOLIO Exchange Recipe, formerly FOLIOHQ)
 
-Parts of `src/folio_exchange/` (the FOLIO client, sync and cache, date helpers, field registry, MARC builder and SFTP delivery) and `tests/mock_folio.py` are adapted from [folio-chq-extract](https://github.com/ByYudkowskysTentacle/cHQ-FOLIO-Exchange-Recipe) (now in the `legacy/` folder of cHQ FOLIO Exchange Recipe), which carries this license:
+Parts of `src/folio_exchange/` (the FOLIO client, sync and cache, date helpers, field registry, MARC builder and SFTP delivery) and `tests/mock_folio.py` are adapted from [folio-chq-extract](https://github.com/ByYudkowskysTentacle/cHQ-FOLIO-Exchange-Recipe) (retired on 8 Dec 2026; it was kept in the `legacy/` folder of cHQ FOLIO Exchange Recipe), which carries this license:
 
 ```
 MIT License

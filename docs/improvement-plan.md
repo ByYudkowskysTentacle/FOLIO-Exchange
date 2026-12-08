@@ -2,7 +2,7 @@
 
 _The work planned after the design and function review of 27 October 2026 ([review-2026-10-27.md](review-2026-10-27.md)), in five batches. IDs such as SPEC-1 and SEC-3 refer to that review's findings. Its "Fix now" group (27 findings) is done (PR [#5](https://github.com/ByYudkowskysTentacle/FOLIO-Exchange/pull/5)). Batches 1 and 2 are done, batch 3 is on hold, and batches 4 and 5 haven't started. Terms are explained in the [docs index](README.md#terms)._
 
-Each batch is one or a few pull requests, each with regression tests. Whenever the builders change, byte parity with the legacy tool is re-checked.
+Each batch is one or a few pull requests, each with regression tests. Until the legacy tool was retired on 8 Dec 2026, byte parity with it was re-checked whenever the builders changed.
 
 ## Batch 1: safety and unattended running
 
