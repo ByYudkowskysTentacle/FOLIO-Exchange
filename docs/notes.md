@@ -133,6 +133,7 @@ The contract is `docs/design.md`; it was revised after a three-lens design revie
 | 2026-12-07 | Before it opens the console to register the task, the app asks Task Scheduler whether a task of that name runs another site's folder, and shows the refusal under the button | The console window closed before `schedule --register`'s refusal could be read. The sentence is the command line's, unchanged |
 | 2026-12-07 | `rewrite_key` keeps a comment at the end of the line and finds `key : value` | It dropped the comment, and with a space before the colon it added a second line for the key |
 | 2026-12-08 | `folio-chq-extract`, the phase 0 tool in cHQ FOLIO Exchange Recipe's `legacy/` folder, is retired: it's no longer a fallback, and the files don't have to match it. All development goes into FOLIO-Exchange | It was kept until FOLIO-Exchange's first real delivery, which went out on 12 Nov 2026. Its code that FOLIO-Exchange adapted is this project's own now. The parity test in that repository's CI runs until it removes `legacy/` |
+| 2026-12-08 | cHQ FOLIO Exchange Recipe removes `legacy/` and its parity test. Its CI now compares FOLIO-Exchange's files byte for byte with saved copies in `tests/expected/`, not with the old tool's | The copies were saved on a fixed day while the parity test still passed. A deliberate change to the files means updating them there in the same step |
 
 Still open: patron data, upkeep and funding, a proposal to the FOLIO community (its Reporting SIG, a special interest group), and the name check.
 
