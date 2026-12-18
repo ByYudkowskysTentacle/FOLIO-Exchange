@@ -73,7 +73,7 @@ To add the app later, run the installer again if Qt couldn't be downloaded. If t
 
 ## Update
 
-Run the installer again and give the same install folder and site name. Run this way it installs the newest `main`. To install the release that Options names under Updates, open a command window in the installer's folder and run `install.cmd -Ref v0.3.0`, with that release's version. It replaces the program in `<install folder>\program` and keeps everything else: the site's settings, feeds, run history and cache, the passwords in Credential Manager, and the scheduled task, which still points at the same program. An install from before the installer added the desktop app gets the app now, and its shortcut replaces the launcher on the desktop.
+Run the installer again and give the same install folder and site name. Run this way it installs the newest `main`. To install the release that Options names under Updates, open a command window in the installer's folder and run `install.cmd -Ref v0.4.0`, with that release's version. It replaces the program in `<install folder>\program` and keeps everything else: the site's settings, feeds, run history and cache, the passwords in Credential Manager, and the scheduled task, which still points at the same program. An install from before the installer added the desktop app gets the app now, and its shortcut replaces the launcher on the desktop.
 
 With the app, an update can also come from the app itself: when a signed release is out, Options offers **Install X.Y.Z…** under Updates, which updates the program folder in place ([how it works](../docs/updates-inplace.md)). Unlike the installer, it checks the release's signature first (see [What the installer checks](#what-the-installer-checks)).
 

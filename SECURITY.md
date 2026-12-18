@@ -29,7 +29,7 @@ Anything that could, for example:
 
 ## The write module
 
-Feeds only read from FOLIO. One separate part, the write module, changes records, and only under the rules below. It's being built since December 2026 ([plan](docs/writes-plan.md)), and no release writes to FOLIO yet. A way around any of these rules is a vulnerability.
+Feeds only read from FOLIO. One separate part, the write module, changes records, and only under the rules below. It's part of every release from 0.4.0 ([guide](docs/writes.md), [plan](docs/writes-plan.md)), and stays off until a library turns it on. A way around any of these rules is a vulnerability.
 
 **What it may write**
 
