@@ -1,13 +1,13 @@
 # FOLIO-Exchange
 
-FOLIO-Exchange lets a library set up, test and run scheduled exports from [FOLIO](https://www.folio.org/) to vendor platforms – collectionHQ first – from shared, tested recipes, without writing code. Loading data into FOLIO is planned for a later version.
+FOLIO-Exchange lets a library set up, test and run scheduled exports from [FOLIO](https://www.folio.org/) to vendor platforms – collectionHQ first – from shared, tested recipes, without writing code. A separate write module, off until a library turns it on, sets values on FOLIO records from a file ([guide](docs/writes.md)). Scheduled loads into FOLIO are planned for a later version.
 
 **Status:** v1 is in development, and its pre-releases are on the [releases page](https://github.com/ByYudkowskysTentacle/FOLIO-Exchange/releases). Its tests run offline against a mock FOLIO, and it has run end to end against FOLIO's public Eureka test system. It hasn't yet run against a library's own tenant or delivered to collectionHQ. The [working notes](docs/notes.md) say where things stand.
 
 ![Every feed runs one pipeline; only the recipe changes](docs/images/architecture.png)
 
 - **FOLIO on Eureka is the target.** Okapi-based FOLIO works where the same code serves both; nothing is built for Okapi alone.
-- **Feeds only read, and no patron data.** A separate write module, off unless a library turns it on, is being built as the one part that changes records in FOLIO ([plan](docs/writes-plan.md)). The feeds' FOLIO client sends only read requests, plus its login, to a fixed list of inventory, loan, MARC and reference-data paths. User and patron paths are refused before any request is sent, a loan's borrower is dropped as the record arrives, and a recipe that asks for patron data is refused.
+- **Feeds only read, and no patron data.** A separate write module, off unless a library turns it on, is the one part that changes records in FOLIO ([guide](docs/writes.md), [plan](docs/writes-plan.md)). The feeds' FOLIO client sends only read requests, plus its login, to a fixed list of inventory, loan, MARC and reference-data paths. User and patron paths are refused before any request is sent, a loan's borrower is dropped as the record arrives, and a recipe that asks for patron data is refused.
 - **No passwords in files.** Passwords live in the system keyring (Windows Credential Manager) or in environment variables. The one exception is an SFTP private key, too large for Credential Manager, which is a file only your Windows user can read.
 - **Nothing reaches a vendor unchecked.** The first delivery to a destination waits for a person to release it, and so does the first after a change to the files' layout or the recipe's major version, or from a different FOLIO. A sudden drop in items, or rows missing values the vendor needs, stops the delivery until someone looks.
 
